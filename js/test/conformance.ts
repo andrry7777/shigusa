@@ -64,8 +64,9 @@ const sum = (list: readonly number[]) => list.reduce((s, v, i) => s + v * (1 + (
 const numbers = (s: Shape): number[] => {
   const tone = [parseInt(s.color.slice(1), 16), s.finish.metal, s.finish.rough];
   switch (s.kind) {
-    case "loft": { const m = loftMesh(s.sections, s.square, s.bumps); return [...tone, m.points.length, sum(m.points), sum(m.normals), sum(m.faces)]; }
+    case "loft": { const m = loftMesh(s.sections, s.square, s.bumps, s.muscles); return [...tone, m.points.length, sum(m.points), sum(m.normals), sum(m.faces)]; }
     case "capsule": return [...tone, s.radius, s.height];
+    case "ring": return [...tone, s.radius, s.tube];
     case "oval": return [...tone, ...s.radii];
     default: throw new Error(s.kind);
   }

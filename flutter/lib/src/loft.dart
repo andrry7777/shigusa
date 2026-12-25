@@ -1,6 +1,6 @@
 // loft(高さごとのだ円をつないだ形)の点と面を計算する。描画ライブラリに依存しない
 import 'dart:math' as math;
-import 'core.dart' show Bump, Section;
+import 'core.dart' show Bump, Muscle, Section;
 
 /// 点の位置と法線(どちらも x, y, z の並び)、三角形の頂点番号。すべて数の配列なので、言語が違っても比べられる。
 typedef LoftMesh = ({List<double> points, List<double> normals, List<int> faces});
@@ -27,11 +27,26 @@ List<List<double>> loftRows(List<Section> sections, int steps) {
   ];
 }
 
-LoftMesh loftMesh(List<Section> sections, [double square = 2, List<Bump> bumps = const []]) =>
-    loftSkin(loftRows(sections, bumps.isEmpty ? 5 : 9), square, bumps, 48);
+LoftMesh loftMesh(List<Section> sections, [double square = 2, List<Bump> bumps = const [], List<Muscle> muscles = const []]) =>
+    loftSkin(loftRows(sections, muscles.isNotEmpty ? 12 : bumps.isEmpty ? 5 : 9), square, bumps, muscles.isEmpty ? 48 : 96, muscles);
+
+/// 筋肉の盛り上がりの量。a はまわりの向き(ラジアン)。
+double swell(List<Muscle> muscles, double a, double y) {
+  var high = 0.0, low = 0.0;
+  final angle = a * 180 / math.pi;
+  for (final m in muscles) {
+    final v = (y - m.y) / m.tall;
+    if (v.abs() >= 1) continue;
+    final turn = angle - m.angle, u = (turn - 360 * (turn / 360).round()) / m.wide, d = u * u + v * v;
+    if (d >= 1) continue;
+    final n = m.push * math.pow(1 - d, m.soft);
+    n > 0 ? high = math.max(high, n) : low += n;
+  }
+  return high + low;
+}
 
 /// 補い終えた断面 rows に、面を張る。around は1周の点の数。
-LoftMesh loftSkin(List<List<double>> rows, double square, List<Bump> bumps, int around) {
+LoftMesh loftSkin(List<List<double>> rows, double square, List<Bump> bumps, int around, [List<Muscle> muscles = const []]) {
   final points = <double>[], faces = <int>[];
   double bend(double n) => n.sign * math.pow(n.abs(), 2 / square);
   for (final [y, x, z, shift, side] in rows) {
@@ -42,7 +57,12 @@ LoftMesh loftSkin(List<List<double>> rows, double square, List<Bump> bumps, int 
         final dx = (px - bx) / wide, dy = (y - by) / tall, d = dx * dx + dy * dy;
         if (d < 1) pz += push * (1 - d) * (1 - d) * (front * push.sign * 2.5).clamp(0, 1);
       }
-      points.addAll([px, y, pz]);
+      if (muscles.isEmpty || x * z < 1e-9) {
+        points.addAll([px, y, pz]);
+        continue;
+      }
+      final dx = px - side, dz = pz - shift, k = 1 + swell(muscles, math.atan2(dx, dz), y) / math.sqrt(dx * dx + dz * dz);
+      points.addAll([side + dx * k, y, shift + dz * k]);
     }
   }
   // 断面は下から上、または上から下に並ぶ。どちらでも外側が表になるようにする
@@ -76,13 +96,15 @@ List<double> _normals(List<double> points, List<int> faces, int around, int rows
   final out = List.filled(points.length, 0.0);
   double p(int i, int k) => points[i * 3 + k];
   for (var f = 0; f < faces.length; f += 3) {
-    final a = faces[f], b = faces[f + 1], c = faces[f + 2];
-    final u = [for (var k = 0; k < 3; k++) p(b, k) - p(a, k)], v = [for (var k = 0; k < 3; k++) p(c, k) - p(a, k)];
-    final n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-    for (final i in [a, b, c]) {
-      for (var k = 0; k < 3; k++) {
-        out[i * 3 + k] += n[k];
-      }
+    final a = faces[f] * 3, b = faces[f + 1] * 3, c = faces[f + 2] * 3;
+    final ux = points[b] - points[a], uy = points[b + 1] - points[a + 1], uz = points[b + 2] - points[a + 2];
+    final vx = points[c] - points[a], vy = points[c + 1] - points[a + 1], vz = points[c + 2] - points[a + 2];
+    final x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+    for (var k = 0; k < 3; k++) {
+      final i = faces[f + k] * 3;
+      out[i] += x;
+      out[i + 1] += y;
+      out[i + 2] += z;
     }
   }
   // 1点にすぼまった端は、同じ場所に重なる点の法線をそろえる

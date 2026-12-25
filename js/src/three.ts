@@ -16,7 +16,7 @@ function geometry(s: Shape): BufferGeometry {
     case "cylinder": return new CylinderGeometry(s.top, s.radius, s.height, 48);
     case "capsule": return new CapsuleGeometry(s.radius, Math.max(0, s.height - 2 * s.radius), 12, 32);
     case "loft": {
-      const { points, normals, faces } = loftMesh(s.sections, s.square, s.bumps), g = new BufferGeometry();
+      const { points, normals, faces } = loftMesh(s.sections, s.square, s.bumps, s.muscles), g = new BufferGeometry();
       g.setAttribute("position", new Float32BufferAttribute(points, 3)).setAttribute("normal", new Float32BufferAttribute(normals, 3)).setIndex(faces);
       return g;
     }

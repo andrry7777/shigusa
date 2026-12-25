@@ -62,6 +62,7 @@ void main() {
 
   tearDown(engine.stopAll);
 
+  const body = [[0.0, 0.0, 0.0], [0.1, 0.3, 0.2], [0.6, 0.4, 0.3, 0.05], [1.0, 0.2, 0.2]];
   final shapes = <String, Shape>{
     '箱': const Box((1, 0.6, 0.4)),
     '丸い箱': const Box((1, 0.6, 0.4), round: 0.1),
@@ -70,6 +71,7 @@ void main() {
     'カプセル': const Capsule(0.2, 1),
     '輪': const Ring(0.5, 0.1),
     'loft': const Loft([[0, 0, 0], [0.1, 0.3, 0.2], [0.6, 0.4, 0.3, 0.05], [1, 0.2, 0.2]], square: 2.4, bumps: [[0.1, 0.5, 0.2, 0.2, 0.05]]),
+    '筋肉のある loft': const Loft(body, muscles: [Muscle(30, 0.5, 40, 0.2, 0.05), Muscle(180, 0.5, 12, 0.3, -0.03)]),
   };
   for (final MapEntry(key: name, value: shape) in shapes.entries) {
     test('$name: 点は表面にあり、三角形は外を向いてすき間なく閉じる', () {
