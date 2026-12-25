@@ -62,8 +62,8 @@ typedef Batch = ({Float32List points, Float32List samples, Int32List colors, Uin
 
 /// 増えていく点と三角形の置き場。
 class _Pool {
-  // 1点につき、世界での x y z、画面での x y、奥行き、色見本の u v、明るさ
-  static const wide = 9;
+  // 1点につき、世界での x y z、画面での x y、奥行き、色見本の u v、赤 緑 青の明るさ
+  static const wide = 11;
   var points = Float64List(wide * 4096), corners = Int32List(3 * 8192), keys = Float32List(8192);
   int count = 0, faces = 0;
   void clear() => count = faces = 0;
@@ -94,9 +94,15 @@ class _Pool {
 
 /// 部品の形1つ。
 class _Body {
-  _Body(this.part, this.surface, this.pivot, this.tile)
+  _Body(this.part, this.surface, this.pivot, this.tile, this.wide, this.gleam)
     : count = surface.points.length ~/ 3, world = Float64List(surface.points.length);
   final int part, tile, count;
+
+  /// 映り込みのはっきりした面ほど 1 に近い。
+  final double gleam;
+
+  /// 色見本の中で使う円の半径。
+  final double wide;
   final Surface surface;
   final Vec3 pivot;
 
@@ -116,7 +122,7 @@ class _Body {
 /// モデル1つを描くための、使い回す計算。
 class Renderer {
   Renderer(this.model, {this.dark = false}) {
-    final materials = <(int, Finish), int>{}, parts = <Part>[];
+    final materials = <(int, Finish, bool), int>{}, parts = <Part>[];
     void visit(Part p) {
       parts.add(p);
       p.children.forEach(visit);
@@ -139,18 +145,19 @@ class Renderer {
     for (final (i, p) in parts.indexed) {
       final s = p.shape;
       if (s == null) continue;
-      final tile = materials.putIfAbsent((s.color, s.finish), () => materials.length);
-      _bodies.add(_Body(i, Surface(s, _cell), p.pivot, tile));
+      final surface = Surface(s, _cell), thin = [for (var k = 0; k < 3; k++) surface.high[k] - surface.low[k]].reduce(math.min) < _cell;
+      final tile = materials.putIfAbsent((s.color, s.finish, thin), () => materials.length);
+      _bodies.add(_Body(i, surface, p.pivot, tile, tileReach(thin), ((0.8 - s.finish.rough) / 0.4).clamp(0, 1)));
     }
     this.materials = materials.keys.toList();
     columns = math.max(1, math.sqrt(materials.length).ceil());
     rows = math.max(1, (materials.length / columns).ceil());
-    _shade = Float32List(columns * rows * tileSize * tileSize);
+    _shade = Float32List(columns * rows * tileSize * tileSize * 3);
   }
 
   final Model model;
   final bool dark;
-  late final List<(int, Finish)> materials;
+  late final List<(int, Finish, bool)> materials;
 
   /// 色見本を縦横に並べた数。
   late final int columns, rows;
@@ -175,13 +182,13 @@ class Renderer {
   /// 全部の材質の色見本を、1枚の画像にする。カメラの向きが変わったら作り直す。
   Uint8List samples(Camera camera) {
     final stride = columns * tileSize, pixels = Uint8List(stride * rows * tileSize * 4);
-    final tile = Uint8List(tileSize * tileSize * 4), shade = Float32List(tileSize * tileSize), all = Float32List(_shade.length);
-    for (final (i, (color, finish)) in materials.indexed) {
-      bake(color, finish, dark, camera.axes, tile, shade, 0, tileSize);
+    final tile = Uint8List(tileSize * tileSize * 4), shade = Float32List(tileSize * tileSize * 3), all = Float32List(_shade.length);
+    for (final (i, (color, finish, thin)) in materials.indexed) {
+      bake(color, finish, thin, dark, camera.axes, tile, shade, 0, tileSize);
       for (var r = 0; r < tileSize; r++) {
         final to = ((i ~/ columns) * tileSize + r) * stride + (i % columns) * tileSize, from = r * tileSize;
         pixels.setRange(to * 4, (to + tileSize) * 4, tile, from * 4);
-        all.setRange(to, to + tileSize, shade, from);
+        all.setRange(to * 3, (to + tileSize) * 3, shade, from * 3);
       }
     }
     _shade = all;
@@ -297,6 +304,8 @@ class Renderer {
   Float32List floorShadow(Camera camera) {
     final (right, up, back) = camera.axes;
     final (ex, ey, ez) = camera.eye;
+    // 床に近い部分の影は、少し奥へずらす。ぼかした影が足の手前にはみ出さない
+    final lift = 0.8 * _cell;
     var out = Float32List(6 * 1024), n = 0;
     for (final b in _bodies) {
       final w = b.world, f = b.surface.faces;
@@ -305,7 +314,7 @@ class Renderer {
         final i = b.lit[m];
         if (n + 6 > out.length) out = Float32List(out.length * 2)..setAll(0, out);
         for (var k = 0; k < 3; k++) {
-          final a = f[i + k] * 3, drop = math.max(0.0, w[a + 1]) / sun.$2;
+          final a = f[i + k] * 3, drop = math.max(lift, w[a + 1]) / sun.$2;
           final x = w[a] - sun.$1 * drop - ex, y = -ey, z = w[a + 2] - sun.$3 * drop - ez;
           final depth = -(x * back.$1 + y * back.$2 + z * back.$3);
           if (depth < Camera.near) continue face;
@@ -349,16 +358,40 @@ class Renderer {
         nx *= n;
         ny *= n;
         nz *= n;
-        final facing = nx * back.$1 + ny * back.$2 + nz * back.$3, k = half * tileReach / math.sqrt(2 * math.max(0.3, 1 + facing));
+        // 太陽の影は本当の面の向きで決め、色は、画面の端でも映り込みがずれない向きで引く
+        final off = _size * 0.01, lit = nx * sun.$1 + ny * sun.$2 + nz * sun.$3, sx = x + nx * off, sy = y + ny * off, sz = z + nz * off;
+        var vx = ex - x, vy = ey - y, vz = ez - z;
+        final far = 1 / math.max(1e-9, math.sqrt(vx * vx + vy * vy + vz * vz));
+        vx *= far;
+        vy *= far;
+        vz *= far;
+        // 真ん中では映り込む向きを、ふちでは見える角度を、カメラの正面から見たときとそろえる
+        final nv = nx * vx + ny * vy + nz * vz, twice = 2 * math.max(0.0, nv);
+        final hx = nx * twice - vx + back.$1, hy = ny * twice - vy + back.$2, hz = nz * twice - vz + back.$3;
+        final edge = math.pow(1 - nv.clamp(0.0, 1.0), 4 + 4 * b.gleam).toDouble(), gleam = b.gleam * (1 - edge), own = (1 - b.gleam) * (1 - edge);
+        final h = gleam / math.max(1e-9, math.sqrt(hx * hx + hy * hy + hz * hz));
+        final mx = vx + back.$1, my = vy + back.$2, mz = vz + back.$3;
+        final turn = -edge * (mx * nx + my * ny + mz * nz) / math.max(1e-6, 1 + vx * back.$1 + vy * back.$2 + vz * back.$3), stay = own + edge, face = 2 * nv * edge;
+        nx = nx * stay + hx * h + mx * turn + back.$1 * face;
+        ny = ny * stay + hy * h + my * turn + back.$2 * face;
+        nz = nz * stay + hz * h + mz * turn + back.$3 * face;
+        final one = 1 / math.max(1e-9, math.sqrt(nx * nx + ny * ny + nz * nz));
+        nx *= one;
+        ny *= one;
+        nz *= one;
+        final facing = nx * back.$1 + ny * back.$2 + nz * back.$3, k = half * b.wide / math.sqrt(2 * math.max(0.8, 1 + facing));
         final u = p[o + 6] = left + ((nx * right.$1 + ny * right.$2 + nz * right.$3) * k).clamp(-half + 1, half - 1);
         final v = p[o + 7] = top - ((nx * up.$1 + ny * up.$2 + nz * up.$3) * k).clamp(-half + 1, half - 1);
-        var light = 1.0;
-        final lit = nx * sun.$1 + ny * sun.$2 + nz * sun.$3;
+        p[o + 8] = p[o + 9] = p[o + 10] = 1;
         if (lit > 0) {
-          final off = _size * 0.01, hidden = _covered(x + nx * off, y + ny * off, z + nz * off);
-          if (hidden > 0) light = 1 - hidden * (1 - _shade[v.toInt() * stride + u.toInt()]);
+          final hidden = _covered(sx, sy, sz);
+          if (hidden > 0) {
+            final s = (v.toInt() * stride + u.toInt()) * 3;
+            for (var k = 0; k < 3; k++) {
+              p[o + 8 + k] = 1 - hidden * (1 - _shade[s + k]);
+            }
+          }
         }
-        p[o + 8] = light;
         return b.made[i] = at;
       }
 
@@ -421,7 +454,7 @@ class Renderer {
     var far = _outside;
     final outside = s.outside;
     // 境目の線は、2つのうち先の部品の切り口だけで決める。もう一方は少し多めに残し、わずかに奥へ置く
-    final tie = first ? 1e-3 * _size : 0.0, behind = first ? 0.012 * _size : 0.0, edge = 2 * tie;
+    final tie = first ? 1e-3 * _size : 0.0, behind = first ? math.min(0.012 * _size, 0.1 * math.min(body.reach, b.reach)) : 0.0, edge = 2 * tie;
     double measure(double wx, double wy, double wz) {
       final x = wx - ox, y = wy - oy, z = wz - oz;
       return outside(xx * x + xy * y + xz * z, yx * x + yy * y + yz * z, zx * x + zy * y + zz * z) + tie;
@@ -593,12 +626,12 @@ class Renderer {
           if (_stamp[v] != id) {
             _stamp[v] = id;
             _local[v] = n;
-            final o = v * wide, g = (p.points[o + 8] * 255).round();
+            final o = v * wide;
             points[n * 2] = p.points[o + 3];
             points[n * 2 + 1] = p.points[o + 4];
             samples[n * 2] = p.points[o + 6];
             samples[n * 2 + 1] = p.points[o + 7];
-            colors[n++] = 0xff000000 | g << 16 | g << 8 | g;
+            colors[n++] = 0xff000000 | (p.points[o + 8] * 255).round() << 16 | (p.points[o + 9] * 255).round() << 8 | (p.points[o + 10] * 255).round();
           }
           corners[used++] = _local[v];
         }

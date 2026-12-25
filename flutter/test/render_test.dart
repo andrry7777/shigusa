@@ -43,6 +43,23 @@ final blue = isA<Color>().having((c) => c.b - math.max(c.r, c.g), '青さ', grea
 const white = Color(0xffffffff);
 
 void main() {
+  testWidgets('金属には、明るい照明と暗い壁がはっきり映り込む。つやのない面は、なめらかに明るさが変わる', (t) async {
+    Future<(double, double)> range(Finish finish) async {
+      final at = await draw(t, Shapes([(Oval((1, 1, 1), color: 0xc0c0c0, finish: finish), (0, 0, 0))]));
+      final light = [
+        for (var y = 60; y <= 140; y += 4)
+          for (var x = 60; x <= 140; x += 4) at(x, y).computeLuminance(),
+      ];
+      return (light.reduce(math.min), light.reduce(math.max));
+    }
+
+    final (metalDark, metalBright) = await range(Finish.metal);
+    final (softDark, softBright) = await range(Finish.soft);
+    expect(metalBright, greaterThan(0.75));
+    expect(metalDark, lessThan(0.15));
+    expect(softBright - softDark, lessThan(metalBright - metalDark - 0.2));
+  });
+
   tearDown(engine.stopAll);
 
   final shapes = <String, Shape>{

@@ -99,7 +99,7 @@ Surface _cylinder(Cylinder s, double cell) {
 }
 
 Surface _capsule(Capsule s, double cell) {
-  final r = s.radius, h = math.max(0.0, s.height / 2 - r), n = _around(r, cell), cap = math.max(3, n ~/ 4), up = (2 * h / cell).ceil();
+  final r = s.radius, h = math.max(0.0, s.height / 2 - r), n = _around(r, cell), cap = math.max(3, n ~/ 4), up = (2 * h / math.min(cell, 2 * r)).ceil();
   return _lathe([
     for (var i = 0; i <= cap; i++)
       if (i / cap * math.pi / 2 case final a) (r * math.sin(a), h + r * math.cos(a), math.sin(a), math.cos(a)),
@@ -172,8 +172,9 @@ Surface _loft(Loft s, double cell) {
   final Loft(:sections, :square, :bumps) = s;
   final wide = sections.map((s) => math.max(s[1], s[2])).reduce(math.max);
   // 前後の断面を直線でつないでも形がほとんど変わらない断面は、間引く
-  final fine = loftRows(sections, bumps.isEmpty ? 4 : 5), most = cell * (bumps.isEmpty ? 1 : 0.6);
+  final fine = loftRows(sections, bumps.isEmpty ? 5 : 9), around = _around(wide, cell), most = cell * (bumps.isEmpty ? 1 : 0.6);
   var rows = [fine.first];
+  final kept = [0];
   bool straight(int from, int to) {
     final a = fine[from], b = fine[to];
     if ((b[0] - a[0]).abs() > most) return false;
@@ -189,10 +190,17 @@ Surface _loft(Loft s, double cell) {
   for (var from = 0, i = 1; i < fine.length - 1; i++) {
     if (straight(from, i + 1)) continue;
     rows.add(fine[i]);
+    kept.add(i);
     from = i;
   }
   rows.add(fine.last);
-  final (:points, :normals, :faces) = loftSkin(rows, square, bumps, _around(wide, cell));
+  kept.add(fine.length - 1);
+  final (:points, :normals, :faces) = loftSkin(rows, square, bumps, around);
+  // 映り込みがなめらかに流れるよう、法線は間引く前の細かい形から写す
+  final smooth = loftSkin(fine, square, bumps, around).normals;
+  for (final (to, from) in kept.indexed) {
+    normals.setRange(to * around * 3, (to + 1) * around * 3, smooth, from * around * 3);
+  }
   if (rows.last[0] < rows.first[0]) rows = rows.reversed.toList();
   final low = rows.first[0], high = rows.last[0], table = Float64List.fromList([for (final r in rows) ...r]), count = rows.length;
   return Surface._(points, normals, faces, (x, y, z) {

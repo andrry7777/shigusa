@@ -64,7 +64,7 @@ class Stage extends ChangeNotifier {
       final shadow = _renderer.floorShadow(camera);
       if (shadow.isNotEmpty) {
         // 重なっても濃くならないよう、1枚に描いてから薄くする。ふちは、部屋の広い光でぼける分だけぼかす
-        final soft = 0.022 * camera.zoom / math.max(0.1, length(add(eye, lookAt, -1)));
+        final soft = 0.024 * camera.zoom / math.max(0.1, length(add(eye, lookAt, -1)));
         canvas
           ..saveLayer(null, Paint()..color = const Color(0x4d000000)..imageFilter = ui.ImageFilter.blur(sigmaX: soft, sigmaY: soft, tileMode: TileMode.decal))
           ..drawVertices(ui.Vertices.raw(VertexMode.triangles, shadow), BlendMode.dst, Paint()..color = const Color(0xff000000))
