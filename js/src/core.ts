@@ -10,8 +10,9 @@ export interface Timing {
 
 /** ばね。duration 秒たつと次の動きへ進み、残りの小さな揺れは裏で続く。bounce は跳ね具合(0〜0.95)。 */
 export function spring({ duration = 0.5, bounce = 0 } = {}): Timing {
+  duration = Math.max(0.001, finite(duration, "spring の duration"));
   const w = (2 * Math.PI) / duration;
-  const z = 1 - Math.min(Math.max(bounce, 0), 0.95);
+  const z = 1 - Math.min(Math.max(finite(bounce, "spring の bounce"), 0), 0.95);
   return {
     at(t, from, to, v0) {
       if (t === Infinity) return { x: to, v: 0, left: t, still: true };
@@ -46,6 +47,7 @@ export const easeInOut: Easing = (p) => (p < 0.5 ? 4 * p ** 3 : 1 - (2 - 2 * p) 
 
 /** 決まった秒数で終わる動き方。 */
 export function ease(duration: number, curve: Easing = easeOut): Timing {
+  finite(duration, "ease の秒数");
   return {
     at(t, from, to) {
       if (t >= duration) return { x: to, v: 0, left: t - duration, still: true };
@@ -56,15 +58,39 @@ export function ease(duration: number, curve: Easing = easeOut): Timing {
   };
 }
 
+/** 数でない値を、その場で断る。黙って通すと、部品が画面から消えて原因が分からなくなる。 */
+function finite(value: number, name: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`${name} は数で書いてください(受け取った値: ${JSON.stringify(value) ?? String(value)})。`);
+  return value;
+}
+/** @internal 回数を確かめる。 */
+export function checkTimes(times: number, forever = false): number {
+  if ((forever && times === Infinity) || (Number.isInteger(times) && times >= 1)) return times;
+  throw new Error(`times は 1 以上の整数${forever ? "か Infinity" : ""}で書いてください(受け取った値: ${times})。`);
+}
+/** @internal 速さの倍率を確かめる。 */
+export function checkSpeed(speed: number): number {
+  if (Number.isFinite(speed) && speed > 0) return speed;
+  throw new Error(`speed は 0 より大きい数で書いてください(受け取った値: ${speed})。`);
+}
+
 /** 動きそのものを表すオブジェクト。親に渡されなければ、次のフレームで自動的に始まる。 */
 export abstract class Motion {
   /** @internal */ order = 0;
   /** @internal */ complete = true;
+  /** @internal 「動きを減らす」設定でも省かない動き。 */ essential = false;
+  /** @internal 始まったか、親に渡されたか。 */ taken = false;
   private result?: boolean;
+  private halted = false;
   private waiting: ((ok: boolean) => void)[] = [];
 
   constructor(children: Motion[] = []) {
-    for (const c of children) engine.pending.delete(c);
+    for (const c of children) {
+      if (c.taken) throw new Error("同じ動きは1回しか使えません。使うたびに作り直してください(例: () => guide.greet())。");
+      c.taken = true;
+      engine.pending.delete(c);
+      this.essential ||= c.essential;
+    }
     engine.pending.add(this);
     engine.wake();
   }
@@ -73,10 +99,22 @@ export abstract class Motion {
   get finished(): Promise<boolean> {
     return new Promise((r) => (this.result === undefined ? this.waiting.push(r) : r(this.result)));
   }
+  /** 今の姿勢で止める。止めた動きは再開できない。 */
   stop(): void {
+    if (this.result !== undefined) return;
+    this.complete = false;
+    // 済んだ手順に残っている、ばねの小さな揺れも止める
+    if (engine.active.has(this)) for (const t of engine.tails) if (t.order === this.order) t.release();
     this.release();
     this.settle(false);
   }
+  /** 一時停止する。resume() で続きから動く。 */
+  pause(): void { this.halted = true; }
+  /** 一時停止したところから続ける。 */
+  resume(): void { this.halted = false; engine.wake(); }
+  /** 一時停止しているか。 */
+  get paused(): boolean { return this.halted; }
+
   /** @internal */ settle(ok: boolean): void {
     if (this.result !== undefined) return;
     this.result = ok;
@@ -84,28 +122,39 @@ export abstract class Motion {
     engine.active.delete(this);
     for (const r of this.waiting) r(ok);
   }
-  /** @internal */ abstract begin(order: number): void;
-  /** @internal 続くなら -1、終わったら余った秒数。 */ abstract advance(dt: number): number;
+  /** @internal 時間を進める。続くなら -1、終わったら余った秒数。 */ tick(dt: number): number {
+    if (this.result !== undefined) return dt;
+    if (this.halted) return -1;
+    const left = this.advance(dt);
+    if (left >= 0) this.settle(this.complete);
+    return left;
+  }
+  /** @internal loop は、くり返しの中か。くり返しは、あとから来た動きが終われば続きに戻る。 */ abstract begin(order: number, loop: boolean): void;
+  /** @internal */ protected abstract advance(dt: number): number;
   /** @internal */ abstract release(): void;
 }
 
 class To extends Motion {
   private t = 0; private from = 0; private v0 = 0; private lost = false;
   constructor(private n: AnimatedNumber, private to: number, private timing: Timing, private relative = false) { super(); }
-  begin(order: number) {
+  begin(order: number, loop: boolean) {
     this.order = order;
-    if (this.n.order > order) { this.lost = true; return; }
-    this.n.order = order;
-    this.n.driver = this;
     this.from = this.n.value;
+    if (this.n.order > order && !(loop && !this.n.placed && !engine.running(this.n.order))) { this.lost = true; return; }
+    this.n.order = order;
+    this.n.placed = false;
+    this.n.driver = this;
     this.v0 = this.n.velocity;
     if (this.relative) this.to += this.n.goal;
     this.n.goal = this.to;
   }
-  advance(dt: number): number {
-    // 同じ動きの中の別の手順に譲ったときは、中断とは数えない
-    if (this.lost || this.n.driver !== this) { this.complete = this.n.order === this.order; return dt; }
-    const s = this.timing.at((this.t += dt), this.from, this.to, this.v0);
+  protected advance(dt: number): number {
+    this.t += dt;
+    if (this.lost || this.n.driver !== this) {
+      this.complete = this.n.order === this.order; // 同じ動きの中の別の手順に譲ったときは、中断とは数えない
+      return this.timing.at(this.t, this.from, this.to, 0).left; // 譲っても、残りの手順が早まらないように自分の時間は使う
+    }
+    const s = this.timing.at(this.t, this.from, this.to, this.v0);
     this.n.write(s.x, s.v);
     if (s.still) this.n.driver = null;
     else if (s.left >= 0) engine.tails.add(this);
@@ -122,84 +171,120 @@ class To extends Motion {
 }
 
 class Sequence extends Motion {
-  private i = 0;
+  private i = 0; private loop = false;
   constructor(private steps: Motion[]) { super(steps); }
-  begin(order: number) { this.order = order; this.steps[0]?.begin(order); }
-  advance(dt: number): number {
+  begin(order: number, loop: boolean) { this.order = order; this.loop = loop; this.steps[0]?.begin(order, loop); }
+  protected advance(dt: number): number {
     while (this.i < this.steps.length) {
       const step = this.steps[this.i]!;
-      const left = step.advance(dt);
+      const left = step.tick(dt);
       if (left < 0) return -1;
       this.complete &&= step.complete;
       dt = left;
-      this.steps[++this.i]?.begin(this.order);
+      this.steps[++this.i]?.begin(this.order, this.loop);
     }
     return dt;
   }
-  release() { this.steps[this.i]?.release(); }
+  release() { for (const m of this.steps.slice(this.i)) m.stop(); }
 }
 
 class Together extends Motion {
   private done = new Set<Motion>();
   constructor(private parts: Motion[]) { super(parts); }
-  begin(order: number) { for (const m of this.parts) m.begin(order); }
-  advance(dt: number): number {
+  begin(order: number, loop: boolean) { this.order = order; for (const m of this.parts) m.begin(order, loop); }
+  protected advance(dt: number): number {
     let left = this.parts.length ? Infinity : dt;
     for (const m of this.parts) {
       if (this.done.has(m)) continue;
-      const l = m.advance(dt);
+      const l = m.tick(dt);
       if (l >= 0) { this.done.add(m); this.complete &&= m.complete; }
       left = Math.min(left, l);
     }
     return left;
   }
-  release() { for (const m of this.parts) if (!this.done.has(m)) m.release(); }
+  release() { for (const m of this.parts) if (!this.done.has(m)) m.stop(); }
 }
 
 class Wait extends Motion {
   private t = 0;
   constructor(private seconds: number) { super(); }
   begin() {}
-  advance(dt: number): number { this.t += dt; return this.t >= this.seconds ? this.t - this.seconds : -1; }
+  protected advance(dt: number): number { this.t += dt; return this.t >= this.seconds ? this.t - this.seconds : -1; }
   release() {}
 }
 
 class Run extends Motion {
   constructor(private fn: () => void) { super(); }
   begin() {}
-  advance(dt: number): number { this.fn(); return dt; }
+  protected advance(dt: number): number {
+    try { this.fn(); } catch (e) { engine.onError(e); } // アプリの処理が失敗しても、動きは続ける
+    return dt;
+  }
   release() {}
 }
 
 class Repeat extends Motion {
-  private now: Motion | null = null;
-  constructor(private make: () => Motion) { super(); }
+  private now: Motion | null = null; private i = 0;
+  constructor(private make: (i: number) => Motion, private times: number) { super(); }
   begin(order: number) { this.order = order; }
-  advance(dt: number): number {
-    if (dt === Infinity) return dt; // 動きを減らす設定では繰り返さない
+  protected advance(dt: number): number {
     for (;;) {
       if (!this.now) {
-        this.now = this.make();
-        engine.pending.delete(this.now);
-        this.now.begin(this.order);
+        const next = this.make(this.i);
+        if (next.taken) throw new Error("repeat には、呼ぶたびに新しい動きを作る関数を渡してください(例: repeat(() => guide.nod()))。");
+        next.taken = true;
+        engine.pending.delete(next);
+        // 動きを減らす設定では、終わりのない飾りの動きを始めない
+        if (dt === Infinity && this.times === Infinity) { if (!next.essential) return dt; dt = 0; }
+        this.now = next;
+        next.begin(this.order, true);
       }
-      const left = this.now.advance(dt);
+      const left = this.now.tick(dt);
       if (left < 0) return -1;
-      const stuck = left === dt && dt > 0; // 時間を使わない動きの無限ループを防ぐ
+      const stuck = left === dt && dt > 0 && this.times === Infinity; // 時間を使わない動きの無限ループを防ぐ
       this.complete &&= this.now.complete;
       this.now = null;
-      if (stuck) return left;
+      if (++this.i >= this.times || stuck) return left;
       if (left === 0) return -1;
       dt = left;
     }
   }
-  release() { this.now?.release(); }
+  release() { this.now?.stop(); }
+}
+
+/**
+ * @internal モデルに1つだけの主役の動き。新しい主役が始まると、前の主役は止まる。
+ * 主役を譲った古い動きの続きが、あとから主役に戻ることはない。
+ */
+export class Lead extends Motion {
+  private before: Lead | null = null; private lost = false;
+  constructor(private model: Model, private inner: Motion, private loop: boolean, essential: boolean) { super([inner]); this.essential = essential; }
+  begin(order: number) {
+    this.order = order;
+    const now = this.model.lead;
+    if (now && now.order > order) { this.lost = true; return; }
+    this.before = now;
+    this.model.lead = this;
+    this.inner.begin(order, this.loop);
+  }
+  protected advance(dt: number): number {
+    if (this.lost) { this.complete = false; return dt; }
+    const left = this.inner.tick(dt);
+    // 新しい動きが勢いを引き継いでから、前の動きを止める
+    this.before?.stop();
+    this.before = null;
+    // くり返す種目は、途中で腕などを別の動きに譲っても、最後まで進めば完了と数える
+    if (left >= 0) this.complete = this.loop || this.inner.complete;
+    return left;
+  }
+  release() { this.before?.stop(); this.inner.stop(); }
 }
 
 /** 順番に動かす。 */ export const sequence = (...steps: Motion[]): Motion => new Sequence(steps);
 /** 同時に動かす。 */ export const together = (...parts: Motion[]): Motion => new Together(parts);
-/** 何もせず待つ。 */ export const wait = (seconds: number): Motion => new Wait(seconds);
-/** stop() するまで繰り返す。1回ごとに動きを作り直すので、関数で渡す。 */ export const repeat = (make: () => Motion): Motion => new Repeat(make);
+/** 何もせず待つ。 */ export const wait = (seconds: number): Motion => new Wait(finite(seconds, "wait の秒数"));
+/** くり返す。times を省くと stop() するまで続く。1回ごとに動きを作り直すので、関数で渡す。i は 0 から数えた回。 */
+export const repeat = (make: (i: number) => Motion, times = Infinity): Motion => new Repeat(make, checkTimes(times, true));
 /** 動きの途中で処理を1つ挟む。 */ export const run = (fn: () => void): Motion => new Run(fn);
 
 /** 毎フレーム変わる数値。 */
@@ -207,16 +292,19 @@ export class AnimatedNumber {
   velocity = 0;
   /** @internal 向かっている先。 */ goal: number;
   /** @internal */ order = 0;
+  /** @internal set() で置いた値か。くり返しの動きも、これは取り返さない。 */ placed = false;
   /** @internal */ driver: Motion | null = null;
   constructor(private owner: Part, private current: number) { this.goal = current; }
   get value() { return this.current; }
-  to(target: number, timing: Timing = spring()): Motion { return new To(this, target, timing); }
+  to(target: number, timing: Timing = spring()): Motion { return new To(this, finite(target, "動かす先の値"), timing); }
   /** 向かっている先から、さらに amount だけ動かす(止まっていれば今の値から)。 */
-  by(amount: number, timing: Timing = spring()): Motion { return new To(this, amount, timing, true); }
+  by(amount: number, timing: Timing = spring()): Motion { return new To(this, finite(amount, "動かす量"), timing, true); }
   /** 動かさずに今すぐ変える(ドラッグなど)。velocity を渡すと次の動きに勢いが乗る。 */
   set(value: number, velocity = 0): void {
+    finite(value, "置く値");
     this.driver = null;
     this.order = ++engine.order;
+    this.placed = true;
     this.goal = value;
     this.write(value, velocity);
     engine.wake();
@@ -252,6 +340,8 @@ export class AnimatedVector {
     this.z = new AnimatedNumber(owner, initial);
   }
   to(axes: Axes, timing: Timing = spring()): Motion { return this.each(axes, (n, v) => n.to(v, timing)); }
+  /** 動かさずに今すぐ変える。 */
+  set({ all, x = all, y = all, z = all }: Axes): void { if (x !== undefined) this.x.set(x); if (y !== undefined) this.y.set(y); if (z !== undefined) this.z.set(z); }
   /** 向かっている先から、さらに動かす。 */
   by(axes: Axes, timing: Timing = spring()): Motion { return this.each(axes, (n, v) => n.by(v, timing)); }
   private each({ all, x = all, y = all, z = all }: Axes, move: (n: AnimatedNumber, v: number) => Motion): Motion {
@@ -426,17 +516,47 @@ export abstract class Model {
     return l;
   }
   protected state<T>(initial: T): ModelState<T> { return new ModelState<T>(initial); }
-  /** @internal 描く直前に、固定した手足の関節の角度を決める。 */ solve(): void { for (const l of this.limbs) l.solve(); }
-  /** 画面に出ている間の動き。ModelView が始めて、消えるときに止める。 */
+  /** @internal 描く直前に、固定した手足の関節の角度を決める。 */
+  solve(): void { for (const l of this.limbs) l.solve(); }
+  /** @internal */ lead: Lead | null = null;
+  private views = 0; private visible = false; private shown: Motion | null = null;
+  /** 画面に出ている間の動き。表示が始まると動き、どの画面からも消えると止まる。 */
   whenShown(): Motion | null { return null; }
+  /** どの画面からも消えたときに呼ばれる。 */
+  protected whenHidden(): void {}
+  /** 表示を始めたことを知らせる。戻り値の関数を、表示をやめるときに呼ぶ。ModelView は自動で呼ぶ。 */
+  show(): () => void {
+    this.views++;
+    if (!this.visible) { this.visible = true; this.shown = this.whenShown(); }
+    let on = true;
+    return () => {
+      if (!on) return;
+      on = false;
+      this.views--;
+      // すぐに出し直されたとき(画面の組み替えなど)は、止めずに続ける
+      queueMicrotask(() => {
+        if (this.views > 0 || !this.visible) return;
+        this.visible = false;
+        this.shown?.stop();
+        this.shown = null;
+        this.whenHidden();
+      });
+    };
+  }
   /** 見た目が変わったフレームごとに1回だけ呼ばれる。 */
   onFrame(l: () => void): () => void { this.listeners.add(l); return () => { this.listeners.delete(l); }; }
-  /** @internal */ emit() { for (const l of [...this.listeners]) l(); }
+  /** @internal */ emit() { for (const l of [...this.listeners]) try { l(); } catch (e) { engine.onError(e); } }
 }
 
 /** 全モデル共通の時計。フレームの知らせ方だけを外から差し替える。 */
 export class Engine {
-  reducedMotion = false;
+  /** true なら、名前で呼ぶ動きを一瞬で終わらせる。種目は見せるための動きなので、設定に関係なく動く。 */ reducedMotion = false;
+  /** 1フレームで進める時間の上限(秒)。重いフレームのあとや、隠れていた画面に戻ったときに、動きが飛ばないようにする。 */ maxStep = 0.1;
+  /** onRep や run に渡した処理が失敗したときに呼ばれる。ほかの動きは止まらない。 */
+  onError: (error: unknown) => void = (error) => {
+    if (typeof reportError === "function") reportError(error);
+    else queueMicrotask(() => { throw error; });
+  };
   /** @internal */ order = 0;
   /** @internal */ pending = new Set<Motion>();
   /** @internal */ active = new Set<Motion>();
@@ -444,24 +564,30 @@ export class Engine {
   /** @internal */ dirty = new Set<Model>();
   private last: number | null = null;
   private asked = false;
+  private ticket = 0;
+  /** 次のフレームを頼む方法。渡された関数を、秒で表した時刻を付けて1回呼ぶ。 */
   requestFrame = (cb: (seconds: number) => void): void => {
     if (typeof requestAnimationFrame !== "undefined") requestAnimationFrame((ms) => cb(ms / 1000));
   };
   /** @internal */ wake() {
     if (this.asked) return;
     this.asked = true;
-    this.requestFrame((s) => this.frame(s));
+    const ticket = ++this.ticket;
+    this.requestFrame((s) => { if (ticket === this.ticket) this.frame(s); }); // 直接 frame() を呼ばれても、頼んだフレームが重ならない
   }
+  /** 時計を now 秒まで進める。ふつうは自動で呼ばれる。自分の描画ループやテストから進めるときに使う。 */
   frame(now: number): void {
     this.asked = false;
-    const dt = this.last === null ? 0 : now - this.last;
+    this.ticket++;
+    const dt = this.last === null ? 0 : Math.min(Math.max(0, now - this.last), this.maxStep);
     for (const m of [...this.tails]) if (m.tail(dt)) this.tails.delete(m);
-    for (const m of [...this.active]) this.step(m, dt);
+    for (const m of [...this.active]) this.step(m, () => m.tick(dt));
     for (const m of [...this.pending]) {
-      this.pending.delete(m);
+      if (!this.pending.delete(m)) continue;
       this.active.add(m);
-      m.begin(++this.order);
-      this.step(m, this.reducedMotion ? Infinity : 0);
+      m.taken = true;
+      m.order = ++this.order;
+      this.step(m, () => { m.begin(m.order, false); m.tick(this.reducedMotion && !m.essential ? Infinity : 0); });
     }
     const dirty = [...this.dirty];
     this.dirty.clear();
@@ -470,8 +596,17 @@ export class Engine {
     this.last = busy ? now : null;
     if (busy) this.wake();
   }
-  private step(m: Motion, dt: number) {
-    if (this.active.has(m) && m.advance(dt) >= 0) m.settle(m.complete);
+  /** 動いているものをすべて止める(テスト用)。 */
+  stopAll(): void {
+    for (const m of [...this.active, ...this.pending]) m.stop();
+    this.tails.clear();
+    this.last = null;
+  }
+  /** @internal */ running(order: number): boolean { for (const m of this.active) if (m.order === order) return true; return false; }
+  /** 1つの動きが失敗しても、ほかの動きと次のフレームに影響させない。 */
+  private step(m: Motion, go: () => void) {
+    if (!this.active.has(m)) return;
+    try { go(); } catch (e) { m.stop(); this.onError(e); }
   }
 }
 export const engine: Engine = new Engine();

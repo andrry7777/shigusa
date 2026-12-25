@@ -1,7 +1,8 @@
 // 例の種目をすべての体型で動かし、固定した場所のずれと、元の姿勢への戻りを確かめる。着せ替えの全組み合わせで標準の動きが戻ることも調べる
 import assert from "node:assert/strict";
 import { engine } from "../src/core.ts";
-import type { Exercise, Humanoid } from "../src/humanoid.ts";
+import type { Exercise } from "../src/exercise.ts";
+import type { Humanoid } from "../src/humanoid.ts";
 import { Mannequin, mannequinParts } from "../src/mannequin.ts";
 import { Person, personParts } from "../src/person.ts";
 import data from "../../shared/exercises.json";

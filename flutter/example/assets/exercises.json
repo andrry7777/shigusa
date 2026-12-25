@@ -2,6 +2,6 @@
   "squat": {"fix": "feet", "turn": 55, "start": {"hipsOpen": 8}, "steps": [{"seconds": 1.5, "pose": {"ankles": 28, "knees": 105, "hips": 110, "shoulders": 120, "neck": -15}}, {"seconds": 0.3}, {"seconds": 1, "pose": "start"}]},
   "pushup": {"fix": "hands and feet", "turn": 80, "start": {"neck": -15}, "steps": [{"seconds": 1.2, "pose": {"elbows": 90}}, {"seconds": 0.2}, {"seconds": 0.8, "pose": "start"}]},
   "pullup": {"fix": "hands", "height": 2.4, "start": {"shoulders": 175, "knees": 20}, "steps": [{"seconds": 1, "pose": {"shoulders": 120, "elbows": 120}}, {"seconds": 1.4, "pose": "start"}]},
-  "situp": {"fix": "hips", "height": 0.12, "turn": 80, "start": {"lean": -90, "hips": 50, "knees": 100, "shoulders": 40, "elbows": 110}, "steps": [{"seconds": 1, "pose": {"waist": 60, "neck": 10}}, {"seconds": 1.2, "pose": "start"}]},
-  "lunge": {"fix": "left foot", "turn": 75, "start": {"left": {"hips": 30, "ankles": -30}, "right": {"hips": -30, "ankles": -25}}, "steps": [{"seconds": 1.4, "pose": {"left": {"hips": 88, "knees": 88, "ankles": 0}, "right": {"hips": 0, "knees": 80, "ankles": -5}, "elbows": 70}}, {"seconds": 0.2}, {"seconds": 1, "pose": "start"}]}
+  "situp": {"fix": "hips", "height": 0.16, "turn": 80, "start": {"lean": -90, "hips": 50, "knees": 100, "shoulders": 40, "elbows": 110}, "steps": [{"seconds": 1, "pose": {"waist": 60, "neck": 10}}, {"seconds": 1.2, "pose": "start"}]},
+  "lunge": {"fix": "left foot", "turn": 75, "start": {"left": {"hips": 30, "ankles": -30}, "right": {"hips": -30, "ankles": 30}}, "steps": [{"seconds": 1.4, "pose": {"left": {"hips": 88, "knees": 88, "ankles": 0}, "right": {"hips": -10, "knees": 95, "ankles": 45}, "elbows": 70}}, {"seconds": 0.2}, {"seconds": 1, "pose": "start"}]}
 }

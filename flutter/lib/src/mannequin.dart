@@ -131,7 +131,7 @@ class Mannequin extends Humanoid {
   Mannequin._({required this.build, required this.finish, required this.color, required this.joint, required this.outfit, required this.outfitColor, super.energy})
     : super(Frame(
         ankle: 0.08, thigh: 0.47, shin: 0.47, upper: 0.344, fore: 0.294, hip: build.hip, wide: build.wide,
-        waist: 0.2, shoulder: 0.36, neck: 0.46, head: (0, 0.09, 0.012), toe: 0.165, palm: 0.035, //
+        waist: 0.2, shoulder: 0.36, neck: 0.46, head: (0, 0.09, 0.012), toe: 0.229, palm: 0.035, //
       )) {
     final Build(chest: c, :pelvis, :waist, :belly, arm: k, leg: l, :wide) = build;
     final seam = joint ?? _darker(color, 0.72);

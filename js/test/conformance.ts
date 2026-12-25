@@ -7,7 +7,8 @@ import { toObject3D } from "../src/three.ts";
 import type { Object3D } from "three";
 import { RobotModel } from "./models/robot.ts";
 import { Snowman } from "./models/snowman.ts";
-import { Humanoid, type Exercise } from "../src/humanoid.ts";
+import { Humanoid } from "../src/humanoid.ts";
+import type { Exercise } from "../src/exercise.ts";
 import { Mannequin, mannequinParts } from "../src/mannequin.ts";
 import exercises from "../../shared/exercises.json";
 import { Rabbit, Robot } from "../src/character.ts";
@@ -18,7 +19,7 @@ const matrices = (object: Object3D) => {
   object.updateMatrixWorld(true);
   const out: number[][] = [];
   const visit = (o: Object3D) => { out.push([...o.matrixWorld.elements]); for (const c of o.children) if (c.type === "Group") visit(c); };
-  visit(object);
+  visit(object.children[0]!); // 外側は置き場所を決めるための入れ物
   return out;
 };
 let t = 0;
@@ -56,6 +57,8 @@ const seeds = Array.from({ length: 24 }, (_, i) => `user-${i}`);
 const train = { 0: "idle", 10: "greet", 90: "squat", 420: "pushup", 640: "pullup", 700: "situp", 930: "lunge", 1160: "jump", 1180: "cheer" };
 for (const build of mannequinParts.build.slice(0, 4)) record(`Mannequin ${build}`, new Mannequin({ build }), train, 1300);
 for (const seed of seeds.slice(0, 1)) record(`Mannequin ${seed}`, new Mannequin({ seed }), { ...train, 330: "pullup" }, 1300);
+// 種目の途中での切り替えと、標準の動きの割り込み
+record("Mannequin man", new Mannequin({ build: "man" }), { 0: "idle", 10: "pushup", 16: "squat", 90: "nod", 200: "situp", 260: "greet", 300: "lunge", 380: "cheer", 400: "pushup" }, 700);
 // 部品の形。面は点が多いので、場所ごとに重みを変えて足した数で比べる
 const sum = (list: readonly number[]) => list.reduce((s, v, i) => s + v * (1 + (i % 97)), 0);
 const numbers = (s: Shape): number[] => {

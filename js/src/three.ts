@@ -24,7 +24,10 @@ function geometry(s: Shape): BufferGeometry {
   }
 }
 
-/** モデルから three.js の物体を作る。connect() するとモデルに合わせて動く。 */
+/**
+ * モデルから three.js の物体を作り、自分の画面に置けるようにする。
+ * object の position、rotation、scale は自由に変えてよい。connect() するとモデルに合わせて動き、戻り値の関数で止まる。
+ */
 export function toObject3D(model: Model): { object: Object3D; connect: () => () => void; dispose: () => void } {
   const updates: (() => void)[] = [], trash: { dispose(): void }[] = [];
   const build = (part: Part): Group => {
@@ -46,12 +49,17 @@ export function toObject3D(model: Model): { object: Object3D; connect: () => () 
     return g;
   };
   const sync = () => { model.solve(); for (const u of updates) u(); };
-  const object = build(model.root);
+  const object = new Group().add(build(model.root)); // 外側は利用者が置き場所を決めるための入れ物
   sync();
   return { object, connect: () => { sync(); return model.onFrame(sync); }, dispose: () => trash.forEach((t) => t.dispose()) };
 }
 
-export interface Stage { resize(w: number, h: number): void; look(eye: Vec3, lookAt: Vec3): void; dispose(): void }
+export interface Stage {
+  resize(w: number, h: number): void;
+  look(eye: Vec3, lookAt: Vec3): void;
+  /** false の間は描かない。画面の外にあるときに使う。 */ visible(on: boolean): void;
+  dispose(): void;
+}
 
 /** 暗い画面用の、足もとの明かり。中心から外へ向かって消える円。 */
 function pool() {
@@ -78,8 +86,14 @@ export function createStage(canvas: HTMLCanvasElement, model: Model, floor: bool
   renderer.shadowMap.type = PCFShadowMap;
   renderer.toneMapping = NeutralToneMapping;
   const scene = new Scene(), camera = new PerspectiveCamera(45, 1, 0.1, 1000);
-  const pmrem = new PMREMGenerator(renderer), room = pmrem.fromScene(new RoomEnvironment(), 0.04);
-  scene.environment = room.texture;
+  let light: { dispose(): void } | null = null;
+  const surround = () => {
+    const pmrem = new PMREMGenerator(renderer), room = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    pmrem.dispose();
+    scene.environment = room.texture;
+    light = room;
+  };
+  surround();
   scene.environmentIntensity = 0.6;
   const sun = new DirectionalLight(new Color("#ffffff"), dark ? 1.4 : 2);
   sun.position.set(3, 6, 4);
@@ -100,7 +114,11 @@ export function createStage(canvas: HTMLCanvasElement, model: Model, floor: bool
   }
   const { object, connect, dispose } = toObject3D(model);
   scene.add(object);
-  const off = connect(), render = () => renderer.render(scene, camera), off2 = model.onFrame(render);
+  let shown = true;
+  const off = connect(), render = () => { if (shown) renderer.render(scene, camera); }, off2 = model.onFrame(render);
+  // 描画の準備が端末に捨てられて戻ってきたら、映り込みの絵を作り直す
+  const restored = () => { surround(); render(); };
+  canvas.addEventListener("webglcontextrestored", restored);
   return {
     resize(w, h) {
       renderer.setSize(w, h, false);
@@ -109,9 +127,12 @@ export function createStage(canvas: HTMLCanvasElement, model: Model, floor: bool
       render();
     },
     look(eye, lookAt) { camera.position.set(...eye); camera.lookAt(...lookAt); render(); },
+    visible(on) { shown = on; render(); },
     dispose() {
-      off(); off2(); dispose(); room.dispose(); pmrem.dispose(); sun.dispose();
+      canvas.removeEventListener("webglcontextrestored", restored);
+      off(); off2(); dispose(); light?.dispose(); sun.dispose();
       ground.geometry.dispose(); ground.material.dispose(); glow?.geometry.dispose(); glow?.material.dispose(); renderer.dispose();
+      renderer.forceContextLoss(); // 端末が同時に持てる数には限りがあるので、すぐに返す
     },
   };
 }

@@ -22,9 +22,9 @@
     "clean": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\"",
     "build": "npm run clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc",
-    "test:bundle": "esbuild test/conformance.ts test/form.ts --bundle --platform=node --format=esm --packages=external --outdir=test/.out --out-extension:.js=.mjs --log-level=warning",
+    "test:bundle": "esbuild test/conformance.ts test/form.ts test/behavior.ts --bundle --platform=node --format=esm --packages=external --outdir=test/.out --out-extension:.js=.mjs --log-level=warning",
     "golden": "npm run test:bundle && node test/.out/conformance.mjs ../shared/golden.json",
-    "test": "npm run build && npm run typecheck && npm run golden && node test/.out/form.mjs && node test/.out/form.mjs person",
+    "test": "npm run build && npm run typecheck && npm run golden && node test/.out/behavior.mjs && node test/.out/form.mjs && node test/.out/form.mjs person",
     "example": "npm run build && esbuild example/main.tsx --bundle --outfile=example/.out/main.js --jsx=automatic --servedir=example",
     "prepack": "npm run build"
   },

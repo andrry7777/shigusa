@@ -1,4 +1,5 @@
 // shigusa: 人型の土台。関節、種目の再生、標準の動き。見た目は Mannequin などが付ける
+import 'dart:convert';
 import 'dart:math' as math;
 import 'character.dart';
 import 'core.dart';
@@ -52,29 +53,98 @@ enum Joint {
 }
 
 /// 姿勢。関節の角度(度)を書く。left と right を使うと左右で変えられる。
-/// lean は体の傾きで、足を固定しない種目で使う。
 class Pose {
   const Pose({
     this.neck, this.neckTwist, this.waist, this.waistTwist, this.waistSide, this.shoulders, this.shouldersOpen, this.shouldersTwist,
     this.elbows, this.wrists, this.hips, this.hipsOpen, this.knees, this.ankles, this.left, this.right, this.lean, //
   });
-  final double? neck, neckTwist, waist, waistTwist, waistSide, shoulders, shouldersOpen, shouldersTwist, elbows, wrists, hips, hipsOpen, knees, ankles, lean;
+
+  /// 首を前に倒す。
+  final double? neck;
+
+  /// 顔を本人の左へ向ける。
+  final double? neckTwist;
+
+  /// 腰から上を前に倒す。
+  final double? waist;
+
+  /// 腰から上を本人の左へひねる。
+  final double? waistTwist;
+
+  /// 腰から上を本人の右へ倒す。
+  final double? waistSide;
+
+  /// 腕を前に上げる。180 で真上。
+  final double? shoulders;
+
+  /// 腕を横に開く。90 で水平、180 で真上。
+  final double? shouldersOpen;
+
+  /// 腕全体を、縦の軸のまわりに外へ回す。下げた腕でひじを曲げていれば手が外を向き、横に開いた腕なら後ろへ動く。
+  final double? shouldersTwist;
+
+  /// ひじを曲げる。
+  final double? elbows;
+
+  /// 手を、手のひらの側へ曲げる。
+  final double? wrists;
+
+  /// ももを前に上げる。
+  final double? hips;
+
+  /// ももを横に開く。足を固定する種目では、start に書いた値だけが足の幅になる。
+  final double? hipsOpen;
+
+  /// ひざを曲げる。
+  final double? knees;
+
+  /// つま先を上げる(足が床にあれば、すねを前に倒す)。
+  final double? ankles;
+
+  /// 左右で変える角度。
   final Pose? left, right;
 
-  factory Pose.fromJson(Map<String, Object?> json) {
+  /// 体の傾き。0 で立ち、-90 であおむけ、90 でうつぶせ。fix が hands か hips の種目だけで使う。
+  final double? lean;
+
+  /// JSON から読む。間違いがあれば、場所と直し方を書いた [FormatException] になる。
+  factory Pose.fromJson(Map<String, Object?> json) => Pose._read(json, '姿勢');
+  factory Pose._read(Object? value, String where, {bool side = false}) {
+    if (value is! Map) throw FormatException('$where は { "knees": 90 } のような形で書いてください(受け取った値: ${jsonEncode(value)})。');
     final names = [for (final j in Joint.values) j.name];
-    for (final key in json.keys) {
-      if (!names.contains(key) && !const ['left', 'right', 'lean'].contains(key)) {
-        throw FormatException('「$key」という関節はありません。使える名前: ${names.join(', ')}');
+    for (final MapEntry(:key, value: v) in value.entries) {
+      if (v == null || (!side && (key == 'left' || key == 'right'))) continue;
+      if (!names.contains(key) && (side || key != 'lean')) {
+        throw FormatException('$where の「$key」という関節はありません。使える名前: ${names.join(', ')}');
       }
+      _number(v, '$where.$key');
     }
-    double? n(String key) => (json[key] as num?)?.toDouble();
-    Pose? side(String key) => json[key] == null ? null : Pose.fromJson(json[key]! as Map<String, Object?>);
+    double? n(String key) => (value[key] as num?)?.toDouble();
+    Pose? half(String key) => side || value[key] == null ? null : Pose._read(value[key], '$where.$key', side: true);
     return Pose(
       neck: n('neck'), neckTwist: n('neckTwist'), waist: n('waist'), waistTwist: n('waistTwist'), waistSide: n('waistSide'),
       shoulders: n('shoulders'), shouldersOpen: n('shouldersOpen'), shouldersTwist: n('shouldersTwist'), elbows: n('elbows'), wrists: n('wrists'),
-      hips: n('hips'), hipsOpen: n('hipsOpen'), knees: n('knees'), ankles: n('ankles'), left: side('left'), right: side('right'), lean: n('lean'), //
+      hips: n('hips'), hipsOpen: n('hipsOpen'), knees: n('knees'), ankles: n('ankles'), left: half('left'), right: half('right'), lean: n('lean'), //
     );
+  }
+
+  /// JSON にできる形へ変える。
+  Map<String, Object?> toJson() => {
+    for (final j in Joint.values)
+      if (_angle(j) case final v?) j.name: v,
+    if (left case final p?) 'left': p.toJson(),
+    if (right case final p?) 'right': p.toJson(),
+    if (lean case final v?) 'lean': v,
+  };
+
+  /// Dart で書いた姿勢を確かめる。
+  void _check(String where, {bool side = false}) {
+    for (final MapEntry(:key, :value) in toJson().entries) {
+      if (value is double && !value.isFinite) throw ArgumentError('$where.$key は数で書いてください(受け取った値: $value)。');
+    }
+    if (side && (left != null || right != null || lean != null)) throw ArgumentError('$where に left、right、lean は書けません。');
+    left?._check('$where.left', side: true);
+    right?._check('$where.right', side: true);
   }
 
   double? _angle(Joint j) => switch (j) {
@@ -108,7 +178,21 @@ enum Fix {
   final String json;
 }
 
-/// 1区間。pose を省くと、その秒数だけ止まる。
+double _number(Object? value, String where) =>
+    value is num && value.isFinite ? value.toDouble() : throw FormatException('$where は数で書いてください(受け取った値: ${jsonEncode(value)})。');
+
+/// 大文字、単数形などの書き間違いを見つける。知らない項目でも、似た名前がなければアプリのデータとして許す。
+void _checkKeys(Map<Object?, Object?> value, List<String> known, String where) {
+  String plain(Object? key) => '$key'.toLowerCase().replaceFirst(RegExp(r'(ed|s)$'), '');
+  for (final key in value.keys) {
+    if (known.contains(key)) continue;
+    for (final near in known) {
+      if (plain(near) == plain(key)) throw FormatException('$where「$key」は「$near」の書き間違いではありませんか。');
+    }
+  }
+}
+
+/// 1区間。seconds 秒かけて pose の姿勢になる。pose を省くと、その秒数だけ止まる。書かなかった関節は start の角度に戻る。
 class Move {
   const Move(this.seconds, [this.pose]) : _start = false;
 
@@ -117,6 +201,15 @@ class Move {
   final double seconds;
   final Pose? pose;
   final bool _start;
+
+  factory Move._read(Object? value, String where) {
+    if (value is! Map) {
+      throw FormatException('$where は { "seconds": 1, "pose": {...} } のような形で書いてください(受け取った値: ${jsonEncode(value)})。');
+    }
+    _checkKeys(value, const ['seconds', 'pose'], '$where の');
+    final seconds = _number(value['seconds'], '$where.seconds'), pose = value['pose'];
+    return pose == 'start' ? Move.start(seconds) : Move(seconds, pose == null ? null : Pose._read(pose, '$where.pose'));
+  }
 }
 
 /// 種目。ただのデータなので、JSON で保存して React と Flutter で同じものを使える。
@@ -135,19 +228,57 @@ class Exercise {
   /// 手か腰を固定する高さと、見せる向き(度。90 で真横)。
   final double height, turn;
 
-  factory Exercise.fromJson(Map<String, Object?> json) => Exercise(
-    fix: Fix.values.firstWhere((f) => f.json == (json['fix'] ?? 'feet')),
-    start: Pose.fromJson(json['start'] as Map<String, Object?>? ?? {}),
-    steps: [
-      for (final s in (json['steps']! as List).cast<Map<String, Object?>>())
-        switch ((s['seconds']! as num).toDouble()) {
-          final sec when s['pose'] == 'start' => Move.start(sec),
-          final sec => Move(sec, s['pose'] == null ? null : Pose.fromJson(s['pose']! as Map<String, Object?>)),
-        },
+  /// JSON から読む。間違いがあれば、場所と直し方を書いた [FormatException] になる。
+  factory Exercise.fromJson(Map<String, Object?> json) {
+    _checkKeys(json, const ['fix', 'start', 'steps', 'height', 'turn'], '種目の');
+    final name = json['fix'] ?? 'feet', steps = json['steps'];
+    final fix = Fix.values.where((f) => f.json == name).firstOrNull ??
+        (throw FormatException('fix に ${jsonEncode(name)} は使えません。使える値: ${Fix.values.map((f) => f.json).join(', ')}'));
+    if (steps is! List || steps.isEmpty) {
+      throw FormatException('steps に、1回分の動きを1つ以上書いてください(受け取った値: ${jsonEncode(steps)})。');
+    }
+    final exercise = Exercise(
+      fix: fix,
+      start: json['start'] == null ? const Pose() : Pose._read(json['start'], 'start'),
+      steps: [for (final (i, s) in steps.indexed) Move._read(s, 'steps[$i]')],
+      height: json['height'] == null ? 1 : _number(json['height'], 'height'),
+      turn: json['turn'] == null ? 0 : _number(json['turn'], 'turn'),
+    );
+    try {
+      exercise._check();
+    } on ArgumentError catch (e) {
+      throw FormatException('${e.message}');
+    }
+    return exercise;
+  }
+
+  /// JSON にできる形へ変える。
+  Map<String, Object?> toJson() => {
+    'fix': fix.json,
+    'start': start.toJson(),
+    'steps': [
+      for (final s in steps) {'seconds': s.seconds, if (s._start) 'pose': 'start' else if (s.pose case final p?) 'pose': p.toJson()},
     ],
-    height: (json['height'] as num? ?? 1).toDouble(),
-    turn: (json['turn'] as num? ?? 0).toDouble(),
-  );
+    'height': height,
+    'turn': turn,
+  };
+
+  /// Dart で書いた種目を確かめる。
+  void _check() {
+    if (steps.isEmpty) throw ArgumentError('steps に、1回分の動きを1つ以上書いてください。');
+    if (!height.isFinite || !turn.isFinite) throw ArgumentError('height と turn は数で書いてください(受け取った値: $height、$turn)。');
+    final poses = [('start', start)];
+    for (final (i, s) in steps.indexed) {
+      if (!s.seconds.isFinite || s.seconds < 0) throw ArgumentError('steps[$i].seconds は 0 以上で書いてください(受け取った値: ${s.seconds})。');
+      if (s.pose case final p?) poses.add(('steps[$i].pose', p));
+    }
+    for (final (where, pose) in poses) {
+      pose._check(where);
+      if ((pose.lean ?? 0) != 0 && fix != Fix.hands && fix != Fix.hips) {
+        throw ArgumentError('$where.lean は、fix が hands か hips のときだけ使えます。足を固定した種目の体の傾きは、hips、knees、ankles から決まります。');
+      }
+    }
+  }
 }
 
 /// legs は体を支える足。0 が左、1 が右。
@@ -228,47 +359,78 @@ abstract class Humanoid extends Character {
   late final List<Limb> feet;
 
   /// 種目を動かす。構え、くり返し、元の姿勢に戻る、まで続ける。
-  /// times は回数、speed は速さの倍率、onRep は1回終わるたびに何回目かを知らせる。
-  Motion play(Exercise exercise, {int times = 1, double speed = 1, void Function(int count)? onRep}) {
+  /// 動いている種目があれば、その種目は止まり、新しい種目に滑らかに移る。
+  /// times は回数で、null にすると止めるまで続く。speed は速さの倍率。
+  /// onRep は1回終わるたびに何回目かを、onStep は段階が始まるたびに steps の何番目か(0 から)と何回目か(1 から)を知らせる。
+  Motion play(Exercise exercise, {int? times = 1, double speed = 1, void Function(int count)? onRep, void Function(int step, int rep)? onStep}) {
+    exercise._check();
+    if (times != null) checkTimes(times);
     final Exercise(:fix, :start, :steps, :height, :turn) = exercise;
-    final k = 1 / math.max(0.1, speed), t = ease(0.8, easeInOut), ground = _plan(fix, start, height);
+    final k = 1 / math.max(0.1, checkSpeed(speed)), t = ease(0.8, easeInOut), ground = _plan(fix, start, height);
     final (feet: footAt, hands: handAt, :legs, :toes, lean: _, height: _) = ground;
     final open = math.sin((start.hipsOpen ?? 0) * math.pi / 180) * (frame.leg - frame.ankle);
     // 手とつま先をつく種目は、しゃがんで手をついてから足を引く。終わりは逆にたどる
     final low = ease(0.6, easeInOut);
-    return sequence([
-      if (toes && !((_ground?.toes ?? false) && _grounded.value > 0.5)) _crouch(ground, low),
-      run(() => _change(ground)),
-      together([
-        _pose(start, start, t),
-        body.position.to(all: 0, timing: t),
-        _grounded.to(1, t),
-        root.rotation.to(y: turn, timing: t),
-        for (final (i, f) in feet.indexed) ...[
-          f.hold.to(footAt != null && legs.contains(i) ? 1 : 0, t),
-          if (footAt != null) f.reach.to(x: f.home.$1.sign * open, y: footAt.$2 - f.home.$2, z: footAt.$3 - f.home.$3, timing: t),
-          f.turn.to(x: toes ? 65 : 0, timing: t),
-        ],
-        for (final h in hands) ...[
-          h.hold.to(handAt == null ? 0 : 1, t),
-          if (handAt != null) h.reach.to(x: _shoulderX(h) - h.home.$1, y: handAt.$2 - h.home.$2, z: handAt.$3 - h.home.$3, timing: t),
-          _palm(h, x: handAt == null ? 0 : toes ? -90 : 180, y: toes ? -90 * h.home.$1.sign : 0, t: t),
-        ],
-      ]),
-      for (var i = 0; i < math.max(1, times); i++)
-        sequence([
-          for (final s in steps)
-            s._start || s.pose != null ? _pose(s.pose ?? start, start, ease(s.seconds * k, easeInOut)) : wait(s.seconds * k),
-          run(() => onRep?.call(i + 1)),
+    return Lead(
+      this,
+      sequence([
+        if (toes && !((_ground?.toes ?? false) && _grounded.value > 0.5)) _crouch(ground, low),
+        run(() => _change(ground)),
+        together([
+          ..._bend(start, start, t),
+          body.position.to(all: 0, timing: t),
+          _grounded.to(1, t),
+          root.rotation.to(y: turn, timing: t),
+          for (final (i, f) in feet.indexed) ...[
+            f.hold.to(footAt != null && legs.contains(i) ? 1 : 0, t),
+            if (footAt != null) f.reach.to(x: f.home.$1.sign * open, y: footAt.$2 - f.home.$2, z: footAt.$3 - f.home.$3, timing: t),
+            f.turn.to(x: toes ? 65 : 0, timing: t),
+          ],
+          for (final h in hands) ...[
+            h.hold.to(handAt == null ? 0 : 1, t),
+            if (handAt != null) h.reach.to(x: _shoulderX(h) - h.home.$1, y: handAt.$2 - h.home.$2, z: handAt.$3 - h.home.$3, timing: t),
+            _palm(h, x: handAt == null ? 0 : toes ? -90 : 180, y: toes ? -90 * h.home.$1.sign : 0, t: t),
+          ],
         ]),
-      if (toes) _crouch(ground, low),
-      rest(),
-    ]);
+        repeatIndexed((i) => sequence([
+          for (final (n, s) in steps.indexed) ...[
+            run(() => onStep?.call(n, i + 1)),
+            s._start || s.pose != null ? together(_bend(s.pose ?? start, start, ease(s.seconds * k, easeInOut))) : wait(s.seconds * k),
+          ],
+          run(() => onRep?.call(i + 1)),
+        ]), times: times),
+        if (toes) _crouch(ground, low),
+        _home(),
+      ]),
+      loop: true,
+      essential: true,
+    );
   }
 
-  /// 関節だけを戻す。体に付けた部品には触れない。
+  /// 上半身の関節を、名前と角度で動かす。書いた関節だけが動き、その姿勢で止まる。戻すときは rest()。
+  /// 角度の向きは種目と同じ。脚は床に付いているので、動かすときは play() を使う。
+  Motion pose(Pose angles, {Timing? timing}) {
+    angles._check('pose');
+    for (final part in [angles, ?angles.left, ?angles.right]) {
+      for (final j in const [Joint.hips, Joint.hipsOpen, Joint.knees, Joint.ankles]) {
+        if (part._angle(j) != null) throw ArgumentError('pose() で動かせるのは上半身の関節だけです。「${j.name}」は play() で動かしてください。');
+      }
+      if (part.lean != null) throw ArgumentError('pose() で動かせるのは上半身の関節だけです。「lean」は play() で動かしてください。');
+    }
+    return together(_bend(angles, null, timing ?? ease(0.5, easeInOut)));
+  }
+
+  /// どんな姿勢からでも、立った姿勢に戻る。動いている種目は止まる。体に付けた部品には触れない。
   @override
-  Motion rest({double speed = 1}) {
+  Motion rest({double speed = 1}) => Lead(this, _home(speed));
+
+  /// 画面から消えたら、種目を止めて立った姿勢に戻す。
+  @override
+  void whenHidden() {
+    if (_grounded.value > 0 || (lead?.essential ?? false)) rest();
+  }
+
+  Motion _home([double speed = 1]) {
     final t = ease(0.5 * tempo(speed).beat, easeInOut);
     return together([
       _grounded.to(0, t),
@@ -303,20 +465,22 @@ abstract class Humanoid extends Character {
     ]);
   }
 
-  /// 関節を、書かれた角度へ動かす。書かれていない関節は base の角度になる。
-  Motion _pose(Pose pose, Pose base, Timing t) => together([
+  /// 関節を、書かれた角度へ動かす。書かれていない関節は base の角度になる。base が null なら動かさない。
+  List<Motion> _bend(Pose pose, Pose? base, Timing t) => [
     for (final j in Joint.values)
       for (final (i, part) in j._parts(this).indexed)
-        j._of(part).to(
-          ((i == 0 ? pose.left : pose.right)?._angle(j) ?? pose._angle(j) ?? (i == 0 ? base.left : base.right)?._angle(j) ?? base._angle(j) ?? 0) *
-              j._sign *
-              (j._mirror && i == 1 ? -1 : 1),
-          t,
-        ),
-  ]);
+        if ((i == 0 ? pose.left : pose.right)?._angle(j) ?? pose._angle(j) ??
+                (base == null ? null : (i == 0 ? base.left : base.right)?._angle(j) ?? base._angle(j) ?? 0)
+            case final angle?)
+          j._of(part).to(angle * j._sign * (j._mirror && i == 1 ? -1 : 1), t),
+    if (base != null) _leaning.to(pose.lean ?? base.lean ?? 0, t),
+  ];
 
   // ---- 固定した場所から、体の位置と傾きを決める ----
   late final _grounded = AnimatedNumber(root, 0);
+
+  /// 足を固定しない種目での、体の傾き。
+  late final _leaning = AnimatedNumber(root, 0);
   _Ground? _ground;
 
   /// 別の種目に変わるとき、今の姿勢から続ける。
@@ -327,6 +491,7 @@ abstract class Humanoid extends Character {
     body.position.z.write(p.$3 - body.home.$3, 0);
     body.rotation.x.write(pitch, 0);
     _grounded.write(0, 0);
+    _leaning.write(next.lean, 0);
     _ground = next;
   }
 
@@ -358,7 +523,7 @@ abstract class Humanoid extends Character {
     final hip = _middle([for (final f in legs) f.upper]), step = add(_middle([for (final f in legs) f.end]), hip, -1);
     final side = f.home.$1 + f.reach.x.value - f.upper.joint.p.$1, far = length(add(f.end.joint.p, f.upper.joint.p, -1));
     final foot = add(hip, step, math.sqrt(math.max(0, far * far - side * side)) / length(step));
-    var pitch = g.lean;
+    var pitch = _leaning.value;
     Vec3 p = (0, g.height, 0);
     if (g.feet != null && g.hands != null) {
       // 足と手の両方: 肩が、足から long、手から reach の距離になる傾きを求める
