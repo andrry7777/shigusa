@@ -1,5 +1,5 @@
 // loft（高さごとのだ円をつないだ形）の点と面を計算する。描画ライブラリに依存しない
-import type { Bump, Section } from "./core.ts";
+import type { Bump, Muscle, Section } from "./core.ts";
 
 /** 点の位置と法線（どちらも x, y, z の並び）、三角形の頂点番号。すべて数の配列なので、言語が違っても比べられる。 */
 export interface Mesh { points: number[]; normals: number[]; faces: number[] }
@@ -19,8 +19,20 @@ function smooth(sections: readonly Section[], steps: number): number[][] {
   return rows;
 }
 
-export function loftMesh(sections: readonly Section[], square = 2, bumps: readonly Bump[] = []): Mesh {
-  const around = 48, steps = bumps.length ? 9 : 5;
+/** 筋肉の盛り上がりの量。a はまわりの向き(ラジアン)。 */
+export function swell(muscles: readonly Muscle[], a: number, y: number): number {
+  let high = 0, low = 0;
+  for (const { at, size, push, soft = 1.5 } of muscles) {
+    const v = (y - at[1]) / size[1], turn = (a * 180) / Math.PI - at[0], u = (turn - 360 * Math.round(turn / 360)) / size[0], d = u * u + v * v;
+    if (d >= 1) continue;
+    const n = push * (1 - d) ** soft;
+    if (n > 0) high = Math.max(high, n); else low += n;
+  }
+  return high + low;
+}
+
+export function loftMesh(sections: readonly Section[], square = 2, bumps: readonly Bump[] = [], muscles: readonly Muscle[] = []): Mesh {
+  const around = muscles.length ? 96 : 48, steps = muscles.length ? 12 : bumps.length ? 9 : 5;
   const rows = smooth(sections, steps), points: number[] = [], faces: number[] = [];
   const bend = (n: number) => Math.sign(n) * Math.abs(n) ** (2 / square);
   for (const [y, x, z, shift, side] of rows as [number, number, number, number, number][]) for (let i = 0; i < around; i++) {
@@ -31,7 +43,9 @@ export function loftMesh(sections: readonly Section[], square = 2, bumps: readon
       const d = ((px - bx) / wide) ** 2 + ((y - by) / tall) ** 2, facing = Math.min(1, Math.max(0, front * Math.sign(push) * 2.5));
       if (d < 1) pz += push * (1 - d) ** 2 * facing;
     }
-    points.push(px, y, pz);
+    if (!muscles.length || x * z < 1e-9) { points.push(px, y, pz); continue; }
+    const r = Math.hypot(px - side, pz - shift), k = 1 + swell(muscles, Math.atan2(px - side, pz - shift), y) / r;
+    points.push(side + (px - side) * k, y, shift + (pz - shift) * k);
   }
   // 断面は下から上、または上から下に並ぶ。どちらでも外側が表になるようにする
   const up = sections[sections.length - 1]![0] > sections[0]![0], face = (a: number, b: number, c: number) => (up ? faces.push(a, b, c) : faces.push(a, c, b));

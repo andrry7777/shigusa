@@ -69,7 +69,7 @@ void main() {
     for (final MapEntry(:key, :value) in (data[name] as Map).entries) {
       final p = Mannequin(seed: key as String, palette: palette);
       expect({
-        'build': p.build.name, 'finish': {Finish.soft: 'matte', Finish.gloss: 'gloss', Finish.metal: 'metal'}[p.finish], 'color': css(p.color),
+        'build': p.build.name, 'finish': {Finish.satin: 'satin', Finish.soft: 'matte', Finish.gloss: 'gloss', Finish.metal: 'metal'}[p.finish], 'color': css(p.color),
         'joint': p.joint == null ? 'same' : css(p.joint!), 'outfit': p.outfit.name, 'outfitColor': css(p.outfitColor), //
       }, value);
     }
@@ -78,10 +78,11 @@ void main() {
     List<num> numbers(Shape s) => [
       s.color, s.finish.metalness, s.finish.rough,
       ...switch (s) {
-        Loft() => switch (loftMesh(s.sections, s.square, s.bumps)) {
+        Loft() => switch (loftMesh(s.sections, s.square, s.bumps, s.muscles)) {
           final m => [m.points.length, sum(m.points), sum(m.normals), sum(m.faces)],
         },
         Capsule() => [s.radius, s.height],
+        Ring() => [s.radius, s.tube],
         Oval(radii: (final x, final y, final z)) => [x, y, z],
         _ => throw UnsupportedError('$s'),
       }, //

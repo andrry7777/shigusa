@@ -2,7 +2,7 @@
 
 名前で動かせる3Dキャラクターを、ReactとFlutterで同じように書けるライブラリです。形も動きもコードだけで作るので、3Dモデルのファイルは要りません。
 
-![黒い体にオレンジの関節のマネキンが、スクワットなどの種目を見せている](docs/mannequin.png)
+![筋肉の形が分かる黒い体に、オレンジの輪が入ったマネキンが、スクワットなどの種目を見せている](docs/mannequin.png)
 
 *shigusa (仕草, "gesture") gives you 3D characters that already know how to move, with the same API in React (three.js) and Flutter. Shapes and motions are written in code, so there are no model files to load. It is an early prototype: it has not been tested on real phones and is not on npm or pub.dev yet.*
 
@@ -178,8 +178,8 @@ OSの「動きを減らす」設定では、標準の動きは途中を見せず
 | 引数 | 選べるもの |
 |---|---|
 | `build` | `man`、`woman`、`slimMan`、`slimWoman`、`strongMan`、`strongWoman`、`largeMan`、`largeWoman` |
-| `finish` | `matte`、`gloss`、`metal`（Flutterは `Finish.soft`、`Finish.gloss`、`Finish.metal`） |
-| `color`、`joint`、`outfitColor` | 体、関節、ウェアの色。Reactは `"#ff7a00"`、Flutterは `0xff7a00`。`joint` を省くと、体の色を少し濃くした色 |
+| `finish` | `satin`（はじめの値）、`matte`、`gloss`、`metal`（Flutterは `Finish.satin`、`Finish.soft`、`Finish.gloss`、`Finish.metal`） |
+| `color`、`joint`、`outfitColor` | 体、関節の輪、ウェアの色。Reactは `"#ff7a00"`、Flutterは `0xff7a00`。`joint` を省くと、体の色を少し濃くした色 |
 | `outfit` | `none`、`shorts`、`leggings`、`set` |
 | `seed` | 好きな文字列。書かなかった項目がここから決まり、同じ文字列なら同じ見た目になる |
 | `palette` | `seed` で選ぶ色の組。`basic`、`blackOrange`、または自分の色の一覧 |

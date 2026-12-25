@@ -554,6 +554,7 @@ class Finish {
   const Finish({this.metalness = 0, this.rough = 0.5});
   final double metalness, rough;
   static const soft = Finish(rough: 0.8);
+  static const satin = Finish(rough: 0.5);
   static const gloss = Finish(rough: 0.25);
   static const metal = Finish(metalness: 1, rough: 0.25);
 }
@@ -601,12 +602,27 @@ typedef Section = List<double>;
 /// loft のなだらかなふくらみ。[横の位置, 高さ, 横の広がり, 縦の広がり, 押し出す量]。量が負なら後ろへふくらむ。
 typedef Bump = List<double>;
 
+/// loft の筋肉のような盛り上がり。まわりの向き(度。0 が前、90 が左)と高さを中心に、外へ押し出す。push が負なら溝になる。
+/// 重なった所は高い方が残るので、間に筋が入る。
+class Muscle {
+  const Muscle(this.angle, this.y, this.wide, this.tall, this.push, {this.soft = 1.5});
+  final double angle, y;
+
+  /// 広がり。wide はまわり(度)、tall は縦。
+  final double wide, tall;
+  final double push;
+
+  /// 1 で縁がくっきり、2 でなだらか。
+  final double soft;
+}
+
 /// 高さごとのだ円を、なめらかにつないだ形。体や手足の輪郭に使う。square を 2 より大きくすると角ばる。
 class Loft extends Shape {
-  const Loft(this.sections, {this.square = 2, this.bumps = const [], super.color, super.finish});
+  const Loft(this.sections, {this.square = 2, this.bumps = const [], this.muscles = const [], super.color, super.finish});
   final List<Section> sections;
   final double square;
   final List<Bump> bumps;
+  final List<Muscle> muscles;
 }
 
 /// 輪。床に平らに置いた向き。tube は輪の太さ(半径)。

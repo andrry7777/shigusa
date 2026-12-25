@@ -389,6 +389,7 @@ export const blend = (a: Quat, b: Quat, k: number): Quat => {
 export interface Finish { metal: number; rough: number; glow?: number }
 export const Finish = {
   soft: { metal: 0, rough: 0.8 },
+  satin: { metal: 0, rough: 0.5 },
   gloss: { metal: 0, rough: 0.25 },
   metal: { metal: 1, rough: 0.25 },
   glow: { metal: 0, rough: 0.4, glow: 1.2 },
@@ -402,11 +403,17 @@ export type Shape = Required<Surface> & (
   | { kind: "cylinder"; radius: number; top: number; height: number }
   | { kind: "capsule"; radius: number; height: number }
   | { kind: "ring"; radius: number; tube: number; arc: number }
-  | { kind: "loft"; sections: readonly Section[]; square: number; bumps: readonly Bump[] });
+  | { kind: "loft"; sections: readonly Section[]; square: number; bumps: readonly Bump[]; muscles: readonly Muscle[] });
 /** loft の断面。[高さ, 横の半径, 前後の半径, 前へのずれ, 横へのずれ]。 */
 export type Section = readonly [y: number, x: number, z: number, shift?: number, side?: number];
 /** loft のなだらかなふくらみ。[横の位置, 高さ, 横の広がり, 縦の広がり, 押し出す量]。量が負なら後ろへふくらむ。 */
 export type Bump = readonly [x: number, y: number, wide: number, tall: number, push: number];
+
+/**
+ * loft の筋肉のような盛り上がり。まわりの向き(度。0 が前、90 が左)と高さを中心に、外へ押し出す。push が負なら溝になる。
+ * 重なった所は高い方が残るので、間に筋が入る。
+ */
+export interface Muscle { at: readonly [angle: number, y: number]; /** 広がり [まわり(度), 縦]。 */ size: readonly [wide: number, tall: number]; push: number; /** 1 で縁がくっきり、2 でなだらか。 */ soft?: number }
 
 const surface = ({ color = "#cccccc", finish = Finish.soft }: Surface) => ({ color, finish });
 /** 箱。round は角の丸み。 */
@@ -420,7 +427,7 @@ export const cylinder = (radius: number, height: number, { top = radius, ...s }:
 /** 両端の丸い棒。height は丸みを含む全長。 */
 export const capsule = (radius: number, height: number, s: Surface = {}): Shape => ({ kind: "capsule", radius, height, ...surface(s) });
 /** 高さごとのだ円を、なめらかにつないだ形。体や手足の輪郭に使う。square を 2 より大きくすると角ばる。 */
-export const loft = (sections: readonly Section[], { square = 2, bumps = [], ...s }: Surface & { square?: number; bumps?: readonly Bump[] } = {}): Shape => ({ kind: "loft", sections, square, bumps, ...surface(s) });
+export const loft = (sections: readonly Section[], { square = 2, bumps = [], muscles = [], ...s }: Surface & { square?: number; bumps?: readonly Bump[]; muscles?: readonly Muscle[] } = {}): Shape => ({ kind: "loft", sections, square, bumps, muscles, ...surface(s) });
 /** 輪。床に平らに置いた向き。tube は輪の太さ(半径)。arc を 180 にすると半分の弧になる。 */
 export const ring = (radius: number, tube: number, { arc = 360, ...s }: Surface & { arc?: number } = {}): Shape => ({ kind: "ring", radius, tube, arc, ...surface(s) });
 
