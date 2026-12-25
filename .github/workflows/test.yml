@@ -1,0 +1,36 @@
+name: test
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+jobs:
+  js:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 24, cache: npm, cache-dependency-path: js/package-lock.json }
+      - run: npm ci
+        working-directory: js
+      - run: npm test
+        working-directory: js
+      - run: npm pack
+        working-directory: js
+      # Flutter 版が動きを比べるためのデータ
+      - uses: actions/upload-artifact@v5
+        with: { name: golden, path: shared/golden.json, retention-days: 1 }
+  flutter:
+    needs: js
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v5
+        with: { name: golden, path: shared }
+      # 外部の部品を増やさないよう、公式の Flutter を直接取ってくる
+      - run: |
+          git clone --depth 1 --branch 3.50.4 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter pub get && dart analyze --fatal-infos lib test example/lib
+        working-directory: flutter
+      - run: flutter test
+        working-directory: flutter

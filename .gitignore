@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.out/
+.dart_tool/
+build/
+pubspec.lock
+.flutter-plugins*
+.idea/
+*.iml
+.DS_Store
+# テストが作る、React版とFlutter版の動きを比べるためのデータ（7MB）
+shared/golden.json
