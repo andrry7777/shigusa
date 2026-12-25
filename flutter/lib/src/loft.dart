@@ -6,7 +6,7 @@ import 'core.dart' show Bump, Section;
 typedef LoftMesh = ({List<double> points, List<double> normals, List<int> faces});
 
 /// 断面の間を、なめらかな曲線(Catmull-Rom)で補う。
-List<List<double>> _smooth(List<Section> sections, int steps) {
+List<List<double>> loftRows(List<Section> sections, int steps) {
   double at(int i, int k) {
     final s = sections[i.clamp(0, sections.length - 1)];
     return k < s.length ? s[k] : 0;
@@ -27,9 +27,12 @@ List<List<double>> _smooth(List<Section> sections, int steps) {
   ];
 }
 
-LoftMesh loftMesh(List<Section> sections, [double square = 2, List<Bump> bumps = const []]) {
-  const around = 48;
-  final rows = _smooth(sections, bumps.isEmpty ? 5 : 9), points = <double>[], faces = <int>[];
+LoftMesh loftMesh(List<Section> sections, [double square = 2, List<Bump> bumps = const []]) =>
+    loftSkin(loftRows(sections, bumps.isEmpty ? 5 : 9), square, bumps, 48);
+
+/// 補い終えた断面 rows に、面を張る。around は1周の点の数。
+LoftMesh loftSkin(List<List<double>> rows, double square, List<Bump> bumps, int around) {
+  final points = <double>[], faces = <int>[];
   double bend(double n) => n.sign * math.pow(n.abs(), 2 / square);
   for (final [y, x, z, shift, side] in rows) {
     for (var i = 0; i < around; i++) {
@@ -43,7 +46,7 @@ LoftMesh loftMesh(List<Section> sections, [double square = 2, List<Bump> bumps =
     }
   }
   // 断面は下から上、または上から下に並ぶ。どちらでも外側が表になるようにする
-  final up = sections.last[0] > sections.first[0];
+  final up = rows.last[0] > rows.first[0];
   void face(int a, int b, int c) => faces.addAll(up ? [a, b, c] : [a, c, b]);
   for (var r = 0; r < rows.length - 1; r++) {
     for (var i = 0; i < around; i++) {

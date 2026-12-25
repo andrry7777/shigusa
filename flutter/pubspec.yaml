@@ -9,8 +9,5 @@ environment:
   flutter: ">=3.47.6"
 dependencies:
   flutter: {sdk: flutter}
-  # 1.0 より前で、更新で書き方が変わることがあるため、確かめた版だけを使う
-  flutter_scene: 0.25.1
-  vector_math: ^2.4.4
 dev_dependencies:
   flutter_test: {sdk: flutter}
