@@ -7,7 +7,7 @@ import { capsule, Finish, loft, oval, sphere, type Part, type Bump, type Section
 import { Humanoid } from "./humanoid.ts";
 import { hash } from "./hash.ts";
 
-export type { Exercise, Fix, JointName, PlayOptions, Pose } from "./humanoid.ts";
+export type { Exercise, Fix, JointName, PlayOptions, Pose } from "./exercise.ts";
 
 /** 体つき。長さは骨組み、残りは太さの倍率。 */
 interface Shape {
@@ -50,7 +50,7 @@ export const mannequinParts = {
 export interface MannequinLook {
   build: keyof typeof builds;
   /** 表面の素材。 */ finish: keyof typeof finishes;
-  /** 体の色。一覧にない色も "#rrggbb" で渡せる。 */ color: string;
+  /** 体の色。"#rrggbb" か "#rgb" で書く。 */ color: string;
   /** 関節の色。"same" なら体の色を少し濃くした色。 */ joint: string;
   outfit: (typeof outfits)[number]; outfitColor: string;
 }
@@ -62,9 +62,16 @@ export interface MannequinOptions extends Partial<MannequinLook> {
 
 /** 決めた項目はそのまま、決めなかった項目は seed から選ぶ。 */
 export function mannequinLook({ seed, palette = "basic", energy: _, ...chosen }: MannequinOptions = {}): MannequinLook {
+  if (typeof palette === "string" && !(palette in mannequinPalettes)) throw new Error(`palette に "${palette}" は使えません。使える値: ${Object.keys(mannequinPalettes).join(", ")}`);
   const lists = { ...mannequinParts, ...(typeof palette === "string" ? mannequinPalettes[palette] : palette) }, look: Record<string, string> = {};
   for (const [key, list] of Object.entries(lists)) look[key] = list[seed === undefined ? 0 : hash(`${seed}/${key}`) % list.length]!;
   for (const [key, value] of Object.entries(chosen)) if (value !== undefined) look[key] = value;
+  for (const key of ["build", "finish", "outfit"] as const) if (!(mannequinParts[key] as string[]).includes(look[key]!)) {
+    throw new Error(`${key} に "${look[key]}" は使えません。使える値: ${mannequinParts[key].join(", ")}`);
+  }
+  for (const key of ["color", "joint", "outfitColor"]) if (!(key === "joint" && look[key] === "same") && !/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(look[key]!)) {
+    throw new Error(`${key} の "${look[key]}" は "#ff7a1a" の形で書いてください。`);
+  }
   return look as unknown as MannequinLook;
 }
 
@@ -99,9 +106,7 @@ const chestBumps = ({ bust: [x, y, w, h, push], chest: c }: Shape): Bump[] => [1
 const hipBumps = ({ pelvis: p }: Shape): Bump[] => [1, -1].map((s) => [s * 0.082 * p, -0.035, 0.1 * p, 0.125, -0.052 * p]);
 /** 色を濃くする。#rrggbb と #rgb を受け取る。 */
 function darker(color: string, k: number) {
-  const digits = /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(color) ? color.slice(1) : undefined;
-  if (!digits) throw new Error(`体の色 "${color}" は "#ff7a1a" の形で書いてください。ほかの形で書くときは、joint に関節の色も渡してください。`);
-  const pairs = digits.length === 3 ? [...digits].map((d) => d + d) : digits.match(/../g)!;
+  const digits = color.slice(1), pairs = digits.length === 3 ? [...digits].map((d) => d + d) : digits.match(/../g)!;
   return "#" + pairs.map((pair) => Math.round(parseInt(pair, 16) * k).toString(16).padStart(2, "0")).join("");
 }
 
@@ -111,7 +116,7 @@ export class Mannequin extends Humanoid {
   constructor(options: MannequinOptions = {}) {
     const look = mannequinLook(options), b: Shape = builds[look.build];
     // 身長2に対する長さ。腕、脚、幅は日本人の平均に近い割合で、長さはどの体つきでも同じにする
-    super({ ankle: 0.08, thigh: 0.47, shin: 0.47, upper: 0.344, fore: 0.294, hip: b.hip, wide: b.wide, waist: 0.2, shoulder: 0.36, neck: 0.46, head: [0, 0.09, 0.012], toe: 0.165, palm: 0.035 }, options);
+    super({ ankle: 0.08, thigh: 0.47, shin: 0.47, upper: 0.344, fore: 0.294, hip: b.hip, wide: b.wide, waist: 0.2, shoulder: 0.36, neck: 0.46, head: [0, 0.09, 0.012], toe: 0.229, palm: 0.035 }, options);
     this.look = look;
     const main: Surface = { color: look.color, finish: finishes[look.finish] };
     const seam: Surface = { color: look.joint === "same" ? darker(look.color, 0.72) : look.joint, finish: finishes[look.finish] };

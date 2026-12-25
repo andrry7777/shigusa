@@ -1,5 +1,5 @@
 // shigusa: すぐ使えるキャラクターと、その標準の動き
-import { add, AnimatedNumber, box, capsule, ease, easeIn, easeInOut, Finish, Model, oval, repeat, sequence, sphere, spring, together, type Motion, type Part, type Timing } from "./core.ts";
+import { add, AnimatedNumber, box, checkSpeed, checkTimes, capsule, ease, easeIn, easeInOut, Finish, Lead, Model, oval, repeat, sequence, sphere, spring, together, type Motion, type Part, type Timing } from "./core.ts";
 
 /** 元気さ。動きの大きさと速さがまとめて変わる。 */
 export type Energy = "calm" | "normal" | "lively";
@@ -19,11 +19,14 @@ export abstract class Character extends Model {
   readonly head: Part | null = null;
   readonly arms: readonly Part[] = [];
   energy: Energy;
-  constructor({ energy = "normal" }: CharacterOptions = {}) { super(); this.energy = energy; }
+  constructor({ energy = "normal" }: CharacterOptions = {}) { super(); 
+    if (!["calm", "normal", "lively"].includes(energy)) throw new Error(`energy は calm、normal、lively のどれかです(受け取った値: ${energy})。`);
+    this.energy = energy;
+  }
 
   /** 息による体の上下。ほかの動きと取り合わないよう、体の位置とは別に持つ。 */
   protected readonly breath = new AnimatedNumber(this.root, 0);
-  override solve() { this.body.put = null; this.body.put = add(this.body.place, [0, this.breath.value, 0]); super.solve(); }
+  /** @internal */ override solve() { this.body.put = null; this.body.put = add(this.body.place, [0, this.breath.value, 0]); super.solve(); }
 
   override whenShown() { return this.idle(); }
 
@@ -37,11 +40,11 @@ export abstract class Character extends Model {
   /** あいさつ。腕があれば手を振り、なければ体をゆらす。times は振る回数。 */
   greet({ times = 2, speed }: MoveOptions = {}): Motion {
     const arm = this.arms[0], { beat, bouncy } = this.tempo(speed), t = ease(0.16 * beat, easeInOut);
-    if (!arm) return this.sway(this.head ?? this.body, times, beat);
-    const turn = (deg: number, how?: Timing) => arm.rotation.to({ z: this.side(arm) * deg }, how);
+    if (!arm) return this.#sway(this.head ?? this.body, times, beat);
+    const turn = (deg: number, how?: Timing) => arm.rotation.to({ z: this.#side(arm) * deg }, how);
     return together(
       sequence(turn(150, bouncy), ...again(times, () => sequence(turn(120, t), turn(155, t))), turn(0)),
-      this.sway(this.head, times, beat),
+      this.#sway(this.head, times, beat),
     );
   }
   /** うなずく。 */
@@ -60,7 +63,7 @@ export abstract class Character extends Model {
   /** 両手を上げて跳ねる。 */
   cheer({ times = 2, speed }: MoveOptions = {}): Motion {
     const { bouncy } = this.tempo(speed);
-    const arms = (deg: number) => together(...this.arms.map((a) => a.rotation.to({ z: this.side(a) * deg }, bouncy)));
+    const arms = (deg: number) => together(...this.arms.map((a) => a.rotation.to({ z: this.#side(a) * deg }, bouncy)));
     return sequence(together(arms(155), this.jump({ times, speed })), arms(0));
   }
   /** うつむいて、しばらくして戻る。 */
@@ -73,13 +76,13 @@ export abstract class Character extends Model {
     );
   }
 
-  /** どんな姿勢からでも、最初の姿勢に戻る。 */
+  /** どんな姿勢からでも、最初の姿勢に戻る。大きさは、標準の動きが変える部品だけを戻すので、隠した部品は隠れたまま。 */
   rest({ speed }: Pick<MoveOptions, "speed"> = {}): Motion {
-    const t = ease(0.5 * this.tempo(speed).beat, easeInOut), back: Motion[] = [];
-    const visit = (p: Part) => { back.push(p.position.to({ all: 0 }, t), p.rotation.to({ all: 0 }, t), p.scale.to({ all: 1 }, t)); p.children.forEach(visit); };
+    const t = ease(0.5 * this.tempo(speed).beat, easeInOut), back: Motion[] = [], sized = new Set<Part | null>([this.root, this.body, this.head, ...this.arms]);
+    const visit = (p: Part) => { back.push(p.position.to({ all: 0 }, t), p.rotation.to({ all: 0 }, t)); if (sized.has(p)) back.push(p.scale.to({ all: 1 }, t)); p.children.forEach(visit); };
     visit(this.root);
     for (const l of this.limbs) back.push(l.reach.to({ all: 0 }, t), l.turn.to({ all: 0 }, t), l.hold.to(l.held, t));
-    return together(...back);
+    return new Lead(this, together(...back), false, false);
   }
 
   /** 元気さから決まる、動きの大きさ。 */
@@ -88,19 +91,19 @@ export abstract class Character extends Model {
   protected get bouncy() { return this.tempo().bouncy; }
   /** 元気さと speed から決まる、1拍の長さと弾むばね。 */
   protected tempo(speed = 1) {
-    const beat = { calm: 1.35, normal: 1, lively: 0.8 }[this.energy] / Math.max(0.1, speed);
+    const beat = { calm: 1.35, normal: 1, lively: 0.8 }[this.energy] / Math.max(0.1, checkSpeed(speed));
     return { beat, bouncy: spring({ duration: 0.45 * beat, bounce: { calm: 0.1, normal: 0.35, lively: 0.5 }[this.energy] }) };
   }
-  private side(arm: Part) { return arm.home[0] < 0 ? -1 : 1; }
-  private sway(p: Part | null, times: number, beat: number): Motion {
+  #side(arm: Part) { return arm.home[0] < 0 ? -1 : 1; }
+  #sway(p: Part | null, times: number, beat: number): Motion {
     if (!p) return sequence();
     const t = ease(0.22 * beat, easeInOut), z = 12 * this.big;
     return sequence(...again(times, (i) => p.rotation.to({ z: i % 2 ? z : -z }, t)), p.rotation.to({ z: 0 }));
   }
 }
 
-/** make を times 回呼んで、動きを並べる。 */
-const again = (times: number, make: (i: number) => Motion) => Array.from({ length: Math.max(1, Math.round(times)) }, (_, i) => make(i));
+/** @internal make を times 回呼んで、動きを並べる。 */
+export const again = (times: number, make: (i: number) => Motion) => Array.from({ length: checkTimes(times) }, (_, i) => make(i));
 
 export class Robot extends Character {
   readonly body: Part; override readonly head: Part; override readonly arms: readonly Part[];

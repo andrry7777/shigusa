@@ -5,5 +5,6 @@ export {
   type Axes, type Bump, type Easing, type Place, type Quat, type Sample, type Section, type Shape, type Surface, type Timing, type Vec3,
 } from "./core.ts";
 export { Character, Rabbit, Robot, type CharacterOptions, type Energy, type MoveOptions } from "./character.ts";
-export { Humanoid, type Exercise, type Fix, type JointName, type PlayOptions, type Pose } from "./humanoid.ts";
+export { Humanoid } from "./humanoid.ts";
+export { jointNames, parseExercise, type Exercise, type Fix, type JointName, type PlayOptions, type Pose } from "./exercise.ts";
 export { Mannequin, mannequinLook, mannequinPalettes, mannequinParts, type MannequinLook, type MannequinOptions, type MannequinPalette } from "./mannequin.ts";

@@ -90,10 +90,12 @@ abstract class Character extends Model {
   }
 
   /// どんな姿勢からでも、最初の姿勢に戻る。
+  /// 大きさは、標準の動きが変える部品だけを戻すので、隠した部品は隠れたまま。
   Motion rest({double speed = 1}) {
-    final t = ease(0.5 * tempo(speed).beat, easeInOut), back = <Motion>[];
+    final t = ease(0.5 * tempo(speed).beat, easeInOut), back = <Motion>[], sized = {root, body, head, ...arms};
     void visit(Part p) {
-      back.addAll([p.position.to(all: 0, timing: t), p.rotation.to(all: 0, timing: t), p.scale.to(all: 1, timing: t)]);
+      back.addAll([p.position.to(all: 0, timing: t), p.rotation.to(all: 0, timing: t)]);
+      if (sized.contains(p)) back.add(p.scale.to(all: 1, timing: t));
       p.children.forEach(visit);
     }
 
@@ -101,7 +103,7 @@ abstract class Character extends Model {
     for (final l in limbs) {
       back.addAll([l.reach.to(all: 0, timing: t), l.turn.to(all: 0, timing: t), l.hold.to(l.held, t)]);
     }
-    return together(back);
+    return Lead(this, together(back));
   }
 
   /// 元気さから決まる、動きの大きさ。
@@ -112,7 +114,7 @@ abstract class Character extends Model {
 
   /// 元気さと speed から決まる、1拍の長さと弾むばね。
   ({double beat, Timing bouncy}) tempo(double speed) {
-    final beat = energy.beat / (speed < 0.1 ? 0.1 : speed);
+    final beat = energy.beat / (checkSpeed(speed) < 0.1 ? 0.1 : speed);
     return (beat: beat, bouncy: spring(duration: 0.45 * beat, bounce: energy.bounce));
   }
 
@@ -125,7 +127,7 @@ abstract class Character extends Model {
 }
 
 /// make を times 回呼んで、動きを並べる。
-List<Motion> again(int times, Motion Function(int i) make) => [for (var i = 0; i < (times < 1 ? 1 : times); i++) make(i)];
+List<Motion> again(int times, Motion Function(int i) make) => [for (var i = 0; i < checkTimes(times); i++) make(i)];
 
 class Robot extends Character {
   Robot({int color = 0x4f7cff, super.energy}) {

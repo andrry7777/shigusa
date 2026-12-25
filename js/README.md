@@ -1,6 +1,6 @@
 # shigusa (React)
 
-名前で動かせる3Dキャラクターのライブラリの、React版です。使い方は[リポジトリのREADME](https://github.com/andrry7777/shigusa#readme)にあります。
+名前で動かせる3Dキャラクターのライブラリの、React版です。入れ方と使い方は[リポジトリのREADME](https://github.com/andrry7777/shigusa#readme)にあります。
 
 | 読み込み元 | 中身 |
 |---|---|

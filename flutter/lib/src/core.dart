@@ -11,8 +11,21 @@ abstract interface class Timing {
 }
 
 /// ばね。duration 秒たつと次の動きへ進み、残りの小さな揺れは裏で続く。bounce は跳ね具合(0〜0.95)。
-Timing spring({double duration = 0.5, double bounce = 0}) =>
-    _Spring(duration, 2 * math.pi / duration, 1 - bounce.clamp(0, 0.95).toDouble());
+Timing spring({double duration = 0.5, double bounce = 0}) {
+  final d = math.max(0.001, _finite(duration, 'spring の duration'));
+  return _Spring(d, 2 * math.pi / d, 1 - _finite(bounce, 'spring の bounce').clamp(0, 0.95).toDouble());
+}
+
+/// 数でない値を、その場で断る。黙って通すと、部品が画面から消えて原因が分からなくなる。
+double _finite(double value, String name) =>
+    value.isFinite ? value : throw ArgumentError('$name は数で書いてください(受け取った値: $value)。');
+
+/// 回数を確かめる。
+int checkTimes(int times) => times >= 1 ? times : throw ArgumentError('times は 1 以上の整数で書いてください(受け取った値: $times)。');
+
+/// 速さの倍率を確かめる。
+double checkSpeed(double speed) =>
+    speed.isFinite && speed > 0 ? speed : throw ArgumentError('speed は 0 より大きい数で書いてください(受け取った値: $speed)。');
 
 class _Spring implements Timing {
   const _Spring(this.duration, this.w, this.z);
@@ -42,7 +55,8 @@ class _Spring implements Timing {
   }
 }
 
-typedef Easing = double Function(double p);
+/// 進み具合 0〜1 を、動きの割合に変える関数。
+typedef EaseCurve = double Function(double p);
 double linear(double p) => p;
 double easeIn(double p) => math.pow(p, 3).toDouble();
 double easeOut(double p) => 1 - math.pow(1 - p, 3).toDouble();
@@ -50,12 +64,12 @@ double easeInOut(double p) =>
     p < 0.5 ? 4 * math.pow(p, 3).toDouble() : 1 - math.pow(2 - 2 * p, 3) / 2;
 
 /// 決まった秒数で終わる動き方。
-Timing ease(double duration, [Easing curve = easeOut]) => _Ease(duration, curve);
+Timing ease(double duration, [EaseCurve curve = easeOut]) => _Ease(_finite(duration, 'ease の秒数'), curve);
 
 class _Ease implements Timing {
   const _Ease(this.duration, this.curve);
   final double duration;
-  final Easing curve;
+  final EaseCurve curve;
   @override
   Sample at(double t, double from, double to, double v0) {
     if (t >= duration) return (x: to, v: 0, left: t - duration, still: true);
@@ -69,7 +83,12 @@ class _Ease implements Timing {
 /// 動きそのものを表すオブジェクト。親に渡されなければ、次のフレームで自動的に始まる。
 abstract class Motion {
   Motion([List<Motion> children = const []]) {
-    children.forEach(engine._pending.remove);
+    for (final c in children) {
+      if (c._taken) throw StateError('同じ動きは1回しか使えません。使うたびに作り直してください(例: () => guide.greet())。');
+      c._taken = true;
+      engine._pending.remove(c);
+      _essential |= c._essential;
+    }
     engine._pending.add(this);
     engine._wake();
   }
@@ -77,12 +96,41 @@ abstract class Motion {
   int _order = 0;
   bool _complete = true;
 
+  /// 「動きを減らす」設定でも省かない動き。
+  bool _essential = false;
+
+  /// 始まったか、親に渡されたか。
+  bool _taken = false;
+  bool _halted = false;
+
   /// 最後まで動けば true、途中で止まるか別の動きに譲れば false。
   Future<bool> get finished => _done.future;
+
+  /// 今の姿勢で止める。止めた動きは再開できない。
   void stop() {
+    if (_done.isCompleted) return;
+    _complete = false;
+    // 済んだ手順に残っている、ばねの小さな揺れも止める
+    if (engine._active.contains(this)) {
+      for (final t in engine._tails) {
+        if (t._order == _order) t._release();
+      }
+    }
     _release();
     _settle(false);
   }
+
+  /// 一時停止する。resume() で続きから動く。
+  void pause() => _halted = true;
+
+  /// 一時停止したところから続ける。
+  void resume() {
+    _halted = false;
+    engine._wake();
+  }
+
+  /// 一時停止しているか。
+  bool get paused => _halted;
 
   void _settle(bool ok) {
     if (_done.isCompleted) return;
@@ -91,9 +139,17 @@ abstract class Motion {
     _done.complete(ok);
   }
 
-  void _begin(int order);
+  /// 時間を進める。続くなら -1、終わったら余った秒数。
+  double _tick(double dt) {
+    if (_done.isCompleted) return dt;
+    if (_halted) return -1;
+    final left = _advance(dt);
+    if (left >= 0) _settle(_complete);
+    return left;
+  }
 
-  /// 続くなら -1、終わったら余った秒数。
+  /// loop は、くり返しの中か。くり返しは、あとから来た動きが終われば続きに戻る。
+  void _begin(int order, bool loop);
   double _advance(double dt);
   void _release();
 }
@@ -107,15 +163,16 @@ class _To extends Motion {
   double t = 0, from = 0, v0 = 0;
   bool lost = false;
   @override
-  void _begin(int order) {
+  void _begin(int order, bool loop) {
     _order = order;
-    if (n._order > order) {
+    from = n.value;
+    if (n._order > order && !(loop && !n._placed && !engine._running(n._order))) {
       lost = true;
       return;
     }
     n._order = order;
+    n._placed = false;
     n._driver = this;
-    from = n.value;
     v0 = n.velocity;
     if (relative) to += n._goal;
     n._goal = to;
@@ -123,11 +180,12 @@ class _To extends Motion {
 
   @override
   double _advance(double dt) {
+    t += dt;
     if (lost || n._driver != this) {
       _complete = n._order == _order; // 同じ動きの中の別の手順に譲ったときは、中断とは数えない
-      return dt;
+      return timing.at(t, from, to, 0).left; // 譲っても、残りの手順が早まらないように自分の時間は使う
     }
-    final s = timing.at(t += dt, from, to, v0);
+    final s = timing.at(t, from, to, v0);
     n.write(s.x, s.v);
     if (s.still) {
       n._driver = null;
@@ -156,27 +214,31 @@ class _Sequence extends Motion {
   _Sequence(this.steps) : super(steps);
   final List<Motion> steps;
   int i = 0;
+  bool loop = false;
   @override
-  void _begin(int order) {
+  void _begin(int order, bool loop) {
     _order = order;
-    if (steps.isNotEmpty) steps[0]._begin(order);
+    this.loop = loop;
+    if (steps.isNotEmpty) steps[0]._begin(order, loop);
   }
 
   @override
   double _advance(double dt) {
     while (i < steps.length) {
-      final left = steps[i]._advance(dt);
+      final left = steps[i]._tick(dt);
       if (left < 0) return -1;
       _complete &= steps[i]._complete;
       dt = left;
-      if (++i < steps.length) steps[i]._begin(_order);
+      if (++i < steps.length) steps[i]._begin(_order, loop);
     }
     return dt;
   }
 
   @override
   void _release() {
-    if (i < steps.length) steps[i]._release();
+    for (final m in steps.skip(i)) {
+      m.stop();
+    }
   }
 }
 
@@ -185,9 +247,10 @@ class _Together extends Motion {
   final List<Motion> parts;
   final done = <Motion>{};
   @override
-  void _begin(int order) {
+  void _begin(int order, bool loop) {
+    _order = order;
     for (final m in parts) {
-      m._begin(order);
+      m._begin(order, loop);
     }
   }
 
@@ -196,7 +259,7 @@ class _Together extends Motion {
     var left = parts.isEmpty ? dt : double.infinity;
     for (final m in parts) {
       if (done.contains(m)) continue;
-      final l = m._advance(dt);
+      final l = m._tick(dt);
       if (l >= 0) {
         done.add(m);
         _complete &= m._complete;
@@ -209,7 +272,7 @@ class _Together extends Motion {
   @override
   void _release() {
     for (final m in parts) {
-      if (!done.contains(m)) m._release();
+      if (!done.contains(m)) m.stop();
     }
   }
 }
@@ -219,7 +282,7 @@ class _Wait extends Motion {
   final double seconds;
   double t = 0;
   @override
-  void _begin(int order) {}
+  void _begin(int order, bool loop) {}
   @override
   double _advance(double dt) => (t += dt) >= seconds ? t - seconds : -1;
   @override
@@ -230,10 +293,14 @@ class _Run extends Motion {
   _Run(this.fn);
   final void Function() fn;
   @override
-  void _begin(int order) {}
+  void _begin(int order, bool loop) {}
   @override
   double _advance(double dt) {
-    fn();
+    try {
+      fn();
+    } catch (e, stack) {
+      engine.onError(e, stack); // アプリの処理が失敗しても、動きは続ける
+    }
     return dt;
   }
 
@@ -242,35 +309,91 @@ class _Run extends Motion {
 }
 
 class _Repeat extends Motion {
-  _Repeat(this.make);
-  final Motion Function() make;
+  _Repeat(this.make, this.times);
+  final Motion Function(int i) make;
+  final int? times;
   Motion? now;
+  int i = 0;
   @override
-  void _begin(int order) => _order = order;
+  void _begin(int order, bool loop) => _order = order;
   @override
   double _advance(double dt) {
-    if (dt == double.infinity) return dt; // 動きを減らす設定では繰り返さない
     while (true) {
-      final m = now ??= _next();
-      final left = m._advance(dt);
+      if (now == null) {
+        final next = make(i);
+        if (next._taken) throw StateError('repeat には、呼ぶたびに新しい動きを作る関数を渡してください(例: repeat(() => guide.nod()))。');
+        next._taken = true;
+        engine._pending.remove(next);
+        // 動きを減らす設定では、終わりのない飾りの動きを始めない
+        if (dt == double.infinity && times == null) {
+          if (!next._essential) return dt;
+          dt = 0;
+        }
+        now = next;
+        next._begin(_order, true);
+      }
+      final m = now!, left = m._tick(dt);
       if (left < 0) return -1;
-      final stuck = left == dt && dt > 0; // 時間を使わない動きの無限ループを防ぐ
+      final stuck = left == dt && dt > 0 && times == null; // 時間を使わない動きの無限ループを防ぐ
       _complete &= m._complete;
       now = null;
-      if (stuck) return left;
+      if (++i == times || stuck) return left;
       if (left == 0) return -1;
       dt = left;
     }
   }
 
-  Motion _next() {
-    final m = make();
-    engine._pending.remove(m);
-    return m.._begin(_order);
+  @override
+  void _release() => now?.stop();
+}
+
+/// モデルに1つだけの主役の動き。新しい主役が始まると、前の主役は止まる。
+/// 主役を譲った古い動きの続きが、あとから主役に戻ることはない。
+class Lead extends Motion {
+  Lead(this._model, this._inner, {bool loop = false, bool essential = false}) : _loop = loop, super([_inner]) {
+    _essential = essential;
+  }
+  final Model _model;
+  final Motion _inner;
+  final bool _loop;
+  Lead? _before;
+  bool _lost = false;
+
+  /// 種目のように、見せるための動きか。
+  bool get essential => _essential;
+  @override
+  void _begin(int order, bool loop) {
+    _order = order;
+    final now = _model.lead;
+    if (now != null && now._order > order) {
+      _lost = true;
+      return;
+    }
+    _before = now;
+    _model.lead = this;
+    _inner._begin(order, _loop);
   }
 
   @override
-  void _release() => now?._release();
+  double _advance(double dt) {
+    if (_lost) {
+      _complete = false;
+      return dt;
+    }
+    final left = _inner._tick(dt);
+    // 新しい動きが勢いを引き継いでから、前の動きを止める
+    _before?.stop();
+    _before = null;
+    // くり返す種目は、途中で腕などを別の動きに譲っても、最後まで進めば完了と数える
+    if (left >= 0) _complete = _loop || _inner._complete;
+    return left;
+  }
+
+  @override
+  void _release() {
+    _before?.stop();
+    _inner.stop();
+  }
 }
 
 /// 順番に動かす。
@@ -280,10 +403,13 @@ Motion sequence(List<Motion> steps) => _Sequence(steps);
 Motion together(List<Motion> parts) => _Together(parts);
 
 /// 何もせず待つ。
-Motion wait(double seconds) => _Wait(seconds);
+Motion wait(double seconds) => _Wait(_finite(seconds, 'wait の秒数'));
 
-/// stop() するまで繰り返す。1回ごとに動きを作り直すので、関数で渡す。
-Motion repeat(Motion Function() make) => _Repeat(make);
+/// くり返す。times を省くと stop() するまで続く。1回ごとに動きを作り直すので、関数で渡す。
+Motion repeat(Motion Function() make, {int? times}) => repeatIndexed((_) => make(), times: times);
+
+/// repeat と同じで、make に 0 から数えた回を渡す。
+Motion repeatIndexed(Motion Function(int i) make, {int? times}) => _Repeat(make, times == null ? null : checkTimes(times));
 
 /// 動きの途中で処理を1つ挟む。
 Motion run(void Function() fn) => _Run(fn);
@@ -296,18 +422,21 @@ class AnimatedNumber {
   double _velocity = 0;
   double _goal; // 向かっている先
   int _order = 0;
+  bool _placed = false; // set() で置いた値か。くり返しの動きも、これは取り返さない
   Motion? _driver;
   double get value => _value;
   double get velocity => _velocity;
-  Motion to(double target, [Timing? timing]) => _To(this, target, timing ?? spring());
+  Motion to(double target, [Timing? timing]) => _To(this, _finite(target, '動かす先の値'), timing ?? spring());
 
   /// 向かっている先から、さらに amount だけ動かす(止まっていれば今の値から)。
-  Motion by(double amount, [Timing? timing]) => _To(this, amount, timing ?? spring(), relative: true);
+  Motion by(double amount, [Timing? timing]) => _To(this, _finite(amount, '動かす量'), timing ?? spring(), relative: true);
 
   /// 動かさずに今すぐ変える(ドラッグなど)。velocity を渡すと次の動きに勢いが乗る。
   void set(double value, {double velocity = 0}) {
+    _finite(value, '置く値');
     _driver = null;
     _order = ++engine._order;
+    _placed = true;
     _goal = value;
     write(value, velocity);
     engine._wake();
@@ -350,6 +479,13 @@ class AnimatedVector {
     if (y ?? all case final v?) this.y.to(v, timing),
     if (z ?? all case final v?) this.z.to(v, timing),
   ]);
+
+  /// 動かさずに今すぐ変える。
+  void set({double? x, double? y, double? z, double? all}) {
+    if (x ?? all case final v?) this.x.set(v);
+    if (y ?? all case final v?) this.y.set(v);
+    if (z ?? all case final v?) this.z.set(v);
+  }
 
   /// 向かっている先から、さらに動かす。
   Motion by({double? x, double? y, double? z, double? all, Timing? timing}) => together([
@@ -596,8 +732,40 @@ abstract class Model {
     }
   }
 
-  /// 画面に出ている間の動き。ModelView が始めて、消えるときに止める。
+  /// 今の主役の動き(テンプレート用)。
+  Lead? lead;
+  int _views = 0;
+  bool _visible = false;
+  Motion? _shown;
+
+  /// 画面に出ている間の動き。表示が始まると動き、どの画面からも消えると止まる。
   Motion? whenShown() => null;
+
+  /// どの画面からも消えたときに呼ばれる。
+  void whenHidden() {}
+
+  /// 表示を始めたことを知らせる。戻り値の関数を、表示をやめるときに呼ぶ。
+  void Function() show() {
+    _views++;
+    if (!_visible) {
+      _visible = true;
+      _shown = whenShown();
+    }
+    var on = true;
+    return () {
+      if (!on) return;
+      on = false;
+      _views--;
+      // すぐに出し直されたとき(画面の組み替えなど)は、止めずに続ける
+      scheduleMicrotask(() {
+        if (_views > 0 || !_visible) return;
+        _visible = false;
+        _shown?.stop();
+        _shown = null;
+        whenHidden();
+      });
+    };
+  }
 
   /// 見た目が変わったフレームごとに1回だけ呼ばれる。
   void addListener(void Function() l) => _listeners.add(l);
@@ -606,41 +774,66 @@ abstract class Model {
 
 /// 全モデル共通の時計。フレームの知らせ方だけを外から差し替える。
 class Engine {
+  /// true なら、名前で呼ぶ動きを一瞬で終わらせる。種目は見せるための動きなので、設定に関係なく動く。
   bool reducedMotion = false;
+
+  /// 1フレームで進める時間の上限(秒)。重いフレームのあとや、裏に回っていたアプリに戻ったときに、動きが飛ばないようにする。
+  double maxStep = 0.1;
+
+  /// onRep や run に渡した処理が失敗したときに呼ばれる。ほかの動きは止まらない。
+  void Function(Object error, StackTrace stack) onError = (error, stack) => Zone.current.handleUncaughtError(error, stack);
   int _order = 0;
   final _pending = <Motion>{}, _active = <Motion>{};
   final _tails = <_To>{};
   final _dirty = <Model>{};
   double? _last;
   bool _asked = false;
+  int _ticket = 0;
+
+  /// 次のフレームを頼む方法。渡された関数を、秒で表した時刻を付けて1回呼ぶ。
   void Function(void Function(double seconds)) requestFrame = (_) {};
 
   void _wake() {
     if (_asked) return;
     _asked = true;
-    requestFrame(frame);
+    final ticket = ++_ticket;
+    // 直接 frame() を呼ばれても、頼んだフレームが重ならない
+    requestFrame((s) {
+      if (ticket == _ticket) frame(s);
+    });
   }
 
+  /// 時計を now 秒まで進める。ふつうは自動で呼ばれる。テストから進めるときに使う。
   void frame(double now) {
     _asked = false;
-    final dt = _last == null ? 0.0 : now - _last!;
+    _ticket++;
+    final dt = _last == null ? 0.0 : math.min(math.max(0.0, now - _last!), maxStep);
     for (final m in [..._tails]) {
       if (m._tail(dt)) _tails.remove(m);
     }
     for (final m in [..._active]) {
-      _step(m, dt);
+      _step(m, () => m._tick(dt));
     }
     for (final m in [..._pending]) {
       if (!_pending.remove(m)) continue;
       _active.add(m);
-      m._begin(++_order);
-      _step(m, reducedMotion ? double.infinity : 0);
+      m
+        .._taken = true
+        .._order = ++_order;
+      _step(m, () {
+        m._begin(m._order, false);
+        m._tick(reducedMotion && !m._essential ? double.infinity : 0);
+      });
     }
     final dirty = [..._dirty];
     _dirty.clear();
     for (final model in dirty) {
       for (final l in [...model._listeners]) {
-        l();
+        try {
+          l();
+        } catch (e, stack) {
+          onError(e, stack);
+        }
       }
     }
     final busy = _active.isNotEmpty || _pending.isNotEmpty || _tails.isNotEmpty;
@@ -658,8 +851,17 @@ class Engine {
     _asked = false;
   }
 
-  void _step(Motion m, double dt) {
-    if (_active.contains(m) && m._advance(dt) >= 0) m._settle(m._complete);
+  bool _running(int order) => _active.any((m) => m._order == order);
+
+  /// 1つの動きが失敗しても、ほかの動きと次のフレームに影響させない。
+  void _step(Motion m, void Function() go) {
+    if (!_active.contains(m)) return;
+    try {
+      go();
+    } catch (e, stack) {
+      m.stop();
+      onError(e, stack);
+    }
   }
 }
 
