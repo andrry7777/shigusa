@@ -4,7 +4,7 @@
 
 ![黒い体にオレンジの関節のマネキンが、スクワットなどの種目を見せている](docs/mannequin.png)
 
-*shigusa (仕草, "gesture") gives you 3D characters that already know how to move, with the same API in React (three.js) and Flutter (flutter_scene). Shapes and motions are written in code, so there are no model files to load. It is an early prototype: it has not been tested on real phones and is not on npm or pub.dev yet.*
+*shigusa (仕草, "gesture") gives you 3D characters that already know how to move, with the same API in React (three.js) and Flutter. Shapes and motions are written in code, so there are no model files to load. It is an early prototype: it has not been tested on real phones and is not on npm or pub.dev yet.*
 
 > **まだ試作の段階です。** iPhoneとAndroidの実機では、まだ動きを確かめていません。npmとpub.devにも公開していないので、使うにはこのリポジトリのコードを取ってきてください。書き方は予告なく変わることがあります。
 
@@ -136,22 +136,7 @@ class _GuideState extends State<Guide> {
 }
 ```
 
-Flutter 3.47.6以上が要ります。スマートフォンでは、3Dの描画に使うFlutter GPUをアプリ側で有効にしてください。
-
-iOSは `ios/Runner/Info.plist` に書きます。
-
-```xml
-<key>FLTEnableFlutterGPU</key>
-<true/>
-```
-
-Androidは `AndroidManifest.xml` の `<application>` の中に書きます。
-
-```xml
-<meta-data
-    android:name="io.flutter.embedding.android.EnableFlutterGPU"
-    android:value="true" />
-```
+Flutter 3.47.6以上が要ります。3DはFlutter標準の描画機能だけで描くので、iOSやAndroidの側で足す設定はありません。
 
 ## 動きの一覧
 
@@ -217,7 +202,7 @@ Flutterの `Color` は、`Colors.orange.toARGB32()` で渡せる数になりま�
 | フォルダ | 中身 |
 |---|---|
 | [`js/`](js) | React版（TypeScript、three.js） |
-| [`flutter/`](flutter) | Flutter版（Dart、flutter_scene） |
+| [`flutter/`](flutter) | Flutter版（Dart。外部の部品には依存しない） |
 | [`shared/`](shared) | 両方のテストと見本が使うデータ |
 
 ```sh
@@ -234,4 +219,4 @@ cd example && flutter run
 
 ## ライセンス
 
-[MIT](LICENSE)です。使っている主なライブラリの [three.js](https://github.com/mrdoob/three.js/blob/dev/LICENSE)、[React](https://github.com/facebook/react/blob/main/LICENSE)、[flutter_scene](https://pub.dev/packages/flutter_scene/license) もMITです。このリポジトリには、それらのコードを含めていません。依存を足すときは、先にライセンスを確かめてください。
+[MIT](LICENSE)です。使っている主なライブラリの [three.js](https://github.com/mrdoob/three.js/blob/dev/LICENSE)、[React](https://github.com/facebook/react/blob/main/LICENSE) もMITです。このリポジトリには、それらのコードを含めていません。依存を足すときは、先にライセンスを確かめてください。

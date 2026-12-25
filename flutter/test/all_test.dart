@@ -6,10 +6,9 @@ import 'package:shigusa/src/humanoid.dart';
 import 'package:shigusa/src/loft.dart';
 import 'package:shigusa/src/mannequin.dart';
 import 'models/snowman.dart';
-import 'package:shigusa/src/scene.dart';
+import 'package:shigusa/src/render.dart';
 import 'models/robot.dart';
 import 'package:flutter/physics.dart';
-import 'package:flutter_scene/scene.dart' show Node;
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -30,7 +29,6 @@ void main() {
         final String s when s.startsWith('Mannequin ') => Mannequin(build: Build.values.byName(s.substring(10))),
         _ => Rabbit(energy: Energy.calm),
       };
-      final (:node, :update) = toNode(model, mesh: false);
       for (final f in scene['frames'] as List) {
         final call = f['call'];
         switch (model) {
@@ -49,19 +47,14 @@ void main() {
         }
         engine.frame((f['t'] as num).toDouble());
         frames++;
-        update();
+        final mine = poses(model);
         if (f['parts'] == null) continue;
-        final mine = <List<double>>[];
-        void visit(Node n) {
-          mine.add(n.globalTransform.storage.toList());
-          n.children.forEach(visit);
-        }
-        visit(node);
         final theirs = f['parts'] as List;
         expect(mine.length, theirs.length);
         for (var i = 0; i < mine.length; i++) {
-          for (var k = 0; k < 16; k++) {
-            final e = (mine[i][k] - (theirs[i][k] as num)).abs();
+          // 記録は4行4列を列ごとに、poses は上の3行を行ごとに並べている
+          for (var k = 0; k < 12; k++) {
+            final e = (mine[i][k] - (theirs[i][k % 4 * 4 + k ~/ 4] as num)).abs();
             if (e > worst) worst = e;
             compared++;
           }

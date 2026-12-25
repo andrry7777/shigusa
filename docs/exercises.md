@@ -79,7 +79,7 @@ final motion = guide.play(squat, times: 10, onRep: (count) {}, onStep: (step, re
 
 `onRep` などに渡した処理が失敗しても、動きは続きます。失敗は `engine.onError` に届き、何もしなければ、通常のエラーとして記録されます。
 
-画面が隠れている間は時間が進まず、戻ると続きから動きます。React版は、`ModelView` が画面から消えると種目も止まります。Flutter版では、`State` の `dispose` で `motion.stop()` を呼んでください。
+画面が隠れている間は時間が進まず、戻ると続きから動きます。`ModelView` が画面から消えると、種目も止まります。
 
 ## JSONを読む
 
